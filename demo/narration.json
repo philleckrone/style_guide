@@ -3,8 +3,8 @@
   "youtube": {
     "en": {
       "about": "Biblica's style guides are a series of English guides that Biblica uses to help translation teams set out the standards for their project: punctuation, footnotes, headings, hyphenation, lists, numbers, poetry, quotations, syntax, and more. Each module is a Word document with a table of questions, NIV's practice, and a yellow cell for the team's own answer. Style Guide is a Paratext tool that reads your project and fills in those answers for you: it surveys the text, suggests an answer for each question, and shows the places it found. The team reviews or edits each answer, and then exports the module to Word with the yellow cells filled in. A module the team already filled in Word can be imported, topics can be reworded for the project, and a finished module can be locked. The answers are saved in the project's local folder only.",
-      "download": "Download Install_Phils_tools.exe from the Paratext Plugins folder, and tick Style Guide in it:",
-      "link": "https://short.do/HgUb7T",
+      "download": "Style Guide has its own installer. Download Install_Style_Guides.exe from this folder, where you also find the user guide and the change log:",
+      "link": "https://bit.ly/3XdI77d",
       "credits": [
         "Created with Claude AI.",
         "Narration: AI-generated voice (Microsoft Azure AI Speech, voice \"Jenny\").",
@@ -52,8 +52,12 @@
       "en": { "title": "Biblica's module, filled in", "q": "What does the exported document look like?", "text": "The export is Biblica's own module, with the same tables. {0}Each answer goes into the question's yellow cell, {1}one paragraph for each line. Your team can go on working on it in Word." }
     },
     {
+      "id": "s11a_column",
+      "en": { "title": "Import from Word", "q": "Can I bring in a module we already filled in?", "text": "{0}If your team already filled in a module in Word, click Import from Word, and choose the document. It can also be an older version of Biblica's module. {1}This team kept a sister project's answers in the yellow column, and added a column of its own. So the tool asks which column holds your project's answers. {2}Choose it, {3}and click OK." }
+    },
+    {
       "id": "s11_import",
-      "en": { "title": "Import from Word", "q": "Can I bring in a module we already filled in?", "text": "{0}If your team already filled in a module in Word, click Import from Word, and choose the document. It can also be an older version of Biblica's module. {1}When the document has a different answer for a question your team has already reviewed, the tool asks once. {2}Click No to keep your answers, or Yes to take the document's." }
+      "en": { "title": "Answers you already reviewed", "q": "What if the document disagrees with our answers?", "text": "{0}When the document has a different answer for a question your team has already reviewed, the tool asks once. {1}Click No to keep your answers, or Yes to take the document's." }
     },
     {
       "id": "s11b_imported",
@@ -66,6 +70,10 @@
     {
       "id": "s12b_reworded",
       "en": { "title": "The topic in your words", "q": "Where does the new wording appear?", "text": "{0}The new wording shows in the list of questions, {1}and at the top, with Biblica's wording under it. Export to Word writes it into the topic cell of the document." }
+    },
+    {
+      "id": "s12c_version",
+      "en": { "title": "Which version of the module", "q": "How do I use a newer version of Biblica's module?", "text": "{0}This line says which version of Biblica's module the project uses. {1}When Biblica publishes a newer version, click Module version. {2}Then load its blank form. It is used for this project only. Questions that match keep their answers, and new questions are added." }
     },
     {
       "id": "s13_lock",
@@ -86,6 +94,26 @@
     {
       "id": "s08_books",
       "en": { "title": "Choose the books to survey", "q": "Can I survey only some books?", "text": "{0}The Books button chooses which books are surveyed. {1}For example, choose the New Testament when only it is drafted. {2}Click OK to read the books again. The choice is kept for every module." }
+    },
+    {
+      "id": "d1_folder",
+      "en": { "title": "Get the installer", "text": "Style Guide has its own installer. {0}Open the Style Guide folder on Google Drive. The link is in the description of this video. You also find the user guide and the change log there. {1}Click Install_Style_Guides.exe to select it." }
+    },
+    {
+      "id": "d2_download",
+      "en": { "title": "Download it", "text": "{0}With the file selected, {1}click the three dots at the end of its row, then Download." }
+    },
+    {
+      "id": "d5_warning",
+      "en": { "title": "Start the installer", "text": "Close Paratext. Then double-click the file in your Downloads folder. Windows may show a warning, because the program is not signed yet. {0}Click More info." }
+    },
+    {
+      "id": "d6_runanyway",
+      "en": { "title": "Run it anyway", "text": "{0}Check that the app is Install_Style_Guides.exe. {1}Then click Run anyway." }
+    },
+    {
+      "id": "w3_tick",
+      "en": { "title": "Tick Style Guide", "text": "{0}Tick Style Guide. {1}The box below describes it. {2}Then click Install / update ticked." }
     },
     {
       "id": "sec_install",

@@ -250,7 +250,7 @@ function ByClass($pattern) { $el = All | Where-Object { $_.Current.ClassName -ma
 function Press($el) { [MsWin]::PressButton([IntPtr]$el.Current.NativeWindowHandle); Start-Sleep -Milliseconds 900 }
 function Hwnd($el) { [IntPtr]$el.Current.NativeWindowHandle }
 # The status line right of Rescan ("66 books read, ..." when a survey is done).
-function StatusEl { All | Where-Object { $_.Current.ClassName -match 'STATIC' -and $_.Current.BoundingRectangle.Y -lt ($script:win.Current.BoundingRectangle.Y + 90) -and $_.Current.Name -notmatch '^Module:' } | Select-Object -First 1 }
+function StatusEl { All | Where-Object { $_.Current.ClassName -match 'STATIC' -and $_.Current.BoundingRectangle.Y -lt ($script:win.Current.BoundingRectangle.Y + 90) -and $_.Current.Name -notmatch "^(Module:|Biblica's )" } | Select-Object -First 1 }
 function StatusText { $el = StatusEl; if ($el) { [MsWin]::GetText((Hwnd $el)) } else { '' } }
 # Waits until the survey of the module shown is done: the status reads "... books read ..." and
 # differs from $old (each module has its own counts).
@@ -277,11 +277,25 @@ function Launch {
     }
     if (-not $script:win) { throw 'window did not appear' }
     $h = Hwnd $script:win
-    # On a screen without the mouse cursor (hover effects would show in the pictures), fully on it.
+    # On a screen the whole window fits on (a smaller screen cut the window's bottom off, 2026-11-30),
+    # preferably one without the mouse cursor (hover effects would show in the pictures).
+    # The window is rescaled on a screen with another scale, so each screen is tried in turn and
+    # the window's frame checked there.
     $cursor = [Windows.Forms.Cursor]::Position
-    $screen = [Windows.Forms.Screen]::AllScreens | Where-Object { -not $_.Bounds.Contains($cursor) } | Select-Object -First 1
-    if ($screen) { [DmWin]::MoveTo($h, $screen.WorkingArea.X + 20, $screen.WorkingArea.Y + 20) }
-    else { 'only one screen: park the mouse cursor away from the window' | Out-Host }
+    $screens = @([Windows.Forms.Screen]::AllScreens | Sort-Object { $_.Bounds.Contains($cursor) })
+    $placed = $false
+    foreach ($screen in $screens) {
+        $wa = $screen.WorkingArea
+        [DmWin]::MoveTo($h, $wa.X + 10, $wa.Y + 10)
+        Start-Sleep -Milliseconds 600
+        $f = [DmWin]::Frame($h)
+        if ($f.L -ge $wa.X -and $f.T -ge $wa.Y -and $f.R -le $wa.Right -and $f.B -le $wa.Bottom) {
+            if ($screen.Bounds.Contains($cursor)) { 'the window fits only on the screen with the mouse cursor: keep the mouse away from it' | Out-Host }
+            $placed = $true
+            break
+        }
+    }
+    if (-not $placed) { 'no screen is large enough for the whole window' | Out-Host }
     [DmWin]::TopMost($h)
 }
 function ComboEl { $el = All | Where-Object { $_.Current.ControlType -eq $CT::ComboBox } | Select-Object -First 1; if (-not $el) { throw 'module box not found' }; $el }
@@ -542,13 +556,30 @@ if ($xmlText -notmatch [regex]::Escape($typed)) { throw 'the typed answer is not
 $wordStep = WordStep 's10_word' $exportFile $typed
 if ($wordStep) { $script:steps += $wordStep }
 
-# Import from Word (1.17): a Punctuation module the team filled in earlier, made here by the test
-# host's export. Its sent-question differs from the answer reviewed above (the question: No, keep
-# ours); sent-general replaces the survey's suggestion; the others are new. Windows' Open dialog
-# is never captured (it shows the user's Documents folder).
+# Import from Word (1.17, 1.19): a Punctuation module the team filled in earlier, made up here
+# (no real project's answers): a sister project's answers in the yellow column and the team's own
+# column added after it (demo\make_team_doc.py, from two exports by the test host), so the tool asks
+# which column to import. The team's sent-question differs from the answer reviewed above (the
+# question: No, keep ours); sent-general replaces the survey's suggestion; the others are new.
+# Windows' Open dialog is never captured (it shows the user's Documents folder).
 $importXml = Join-Path $Work 'import_answers.xml'
+$sisterXml = Join-Path $Work 'sister_answers.xml'
+$sisterDoc = Join-Path $Work 'import\sister.docx'
+$teamDoc = Join-Path $Work 'import\team.docx'
 $importDoc = Join-Path $Work 'import\PDT15 Punctuation Module (team).docx'
 New-Item -ItemType Directory -Force (Split-Path $importDoc) | Out-Null
+@'
+<?xml version="1.0" encoding="utf-8"?>
+<Answers module="Punctuation" docVersion="">
+  <Answer id="punct-guide" state="reviewed">The sister project follows the Ortografia of 1999.</Answer>
+  <Answer id="sent-general" state="reviewed">Sentences end with a period, a question mark or an exclamation mark.</Answer>
+  <Answer id="sent-question" state="reviewed">Same as NIV.</Answer>
+  <Answer id="comma-clauses" state="reviewed">Same as NIV.</Answer>
+  <Answer id="comma-relative" state="reviewed">Same as NIV.</Answer>
+  <Answer id="comma-intro" state="reviewed">Only after long phrases.</Answer>
+  <Answer id="semicolon-complex" state="reviewed">Not used.</Answer>
+</Answers>
+'@ | Set-Content -LiteralPath $sisterXml -Encoding UTF8
 @'
 <?xml version="1.0" encoding="utf-8"?>
 <Answers module="Punctuation" docVersion="">
@@ -561,7 +592,9 @@ New-Item -ItemType Directory -Force (Split-Path $importDoc) | Out-Null
   <Answer id="semicolon-complex" state="reviewed">We avoid semicolons in lists and use commas instead.</Answer>
 </Answers>
 '@ | Set-Content -LiteralPath $importXml -Encoding UTF8
-& $Exe export $proj $importDoc $importXml | Out-Null
+& $Exe export $proj $teamDoc $importXml | Out-Null
+& $Exe export $proj $sisterDoc $sisterXml | Out-Null
+& python (Join-Path $here 'make_team_doc.py') $sisterDoc $teamDoc $importDoc | Out-Null
 if (-not (Test-Path -LiteralPath $importDoc)) { throw 'could not make the document to import' }
 $import = Need '^Import from Word'
 Press $import
@@ -573,10 +606,18 @@ if (-not $nameEdit) { $nameEdit = $nameBox }
 [MsWin]::SetText((Hwnd $nameEdit), $importDoc)
 $openBtn = $openDlg.FindFirst($Scope::Children, (New-Object Windows.Automation.PropertyCondition ($AE::AutomationIdProperty, '1')))
 Press $openBtn
+# Two answer columns: the tool asks which one holds the team's answers (the added one is chosen).
+$cdlg = DialogTitled 'Which answers?'
+$cintro = InDialog $cdlg '^This document has more than one column'
+$cyellow = InDialog $cdlg '^The yellow column: Sister project'
+$cadded = InDialog $cdlg '^A column added after the yellow one: Our project'
+$cok = InDialog $cdlg '^OK$'
+Step 's11a_column' @(@($import), @($cintro, $cyellow, $cadded), @($cadded), @($cok)) 2
+Press $cok
 $ask = DialogTitled 'Style Guide'
 $askText = InDialog $ask 'answers in the document differ'
 $no = InDialog $ask '^&?No$'
-Step 's11_import' @(@($import), @($askText), @($no)) 2
+Step 's11_import' @(@($askText), @($no)) 1
 Press $no
 $sum = DialogTitled 'Style Guide'
 $sumText = InDialog $sum '^Imported from'
@@ -608,6 +649,16 @@ Step 's12b_reworded' @(@(RowEl $qRow), @(GuideEl)) -1
 [xml]$ax = Get-Content -LiteralPath $answersFile -Encoding UTF8
 $tp = $ax.Answers.Topic | Where-Object { $_.id -eq 'sent-question' }
 if (-not $tp -or $tp.'#text' -ne $wording) { throw "the topic was not saved: $($tp.OuterXml)" }
+
+# The module's version (1.19): the line under the top bar and the Module version... window (closed
+# without changing anything).
+$versionLine = Need "^Biblica's Punctuation module, version 2\.3"
+$versionBtn = Need '^Module version\.\.\.$'
+Press $versionBtn
+$vdlg = DialogTitled 'Module version'
+$vnewer = InDialog $vdlg '^Use a newer document'
+Step 's12c_version' @(@($versionLine), @($versionBtn), @($vnewer)) 1
+Press (InDialog $vdlg '^Close$')
 
 # Lock module (1.17): the answers become read-only.
 $lockBtn = Need '^Lock module$'
@@ -658,7 +709,7 @@ Press (InDialog $chooser '^Cancel$')
 $script:proc.Kill(); $script:proc.WaitForExit(5000) | Out-Null
 RemoveDemoProject
 # The order of the video: the Word page after the export question, then the other module.
-$order = 's01_biblica', 's02_tree', 's03_question', 's04_found', 's05_reviewed', 's09_export', 's10_word', 's11_import', 's11b_imported', 's12_topic', 's12b_reworded', 's13_lock', 's14_guide', 's06_module', 's07_quotes', 's08_books'
+$order = 's01_biblica', 's02_tree', 's03_question', 's04_found', 's05_reviewed', 's09_export', 's10_word', 's11a_column', 's11_import', 's11b_imported', 's12_topic', 's12b_reworded', 's12c_version', 's13_lock', 's14_guide', 's06_module', 's07_quotes', 's08_books'
 $script:steps = @($order | ForEach-Object { $id = $_; $script:steps | Where-Object { $_.Id -eq $id } })
 $script:steps | Export-Clixml -LiteralPath $stepsFile
 }
