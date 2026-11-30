@@ -39,6 +39,10 @@
     <Compile Include="..\..\StyleGuidePlugin\SyntaxSurvey.cs"><Link>SyntaxSurvey.cs</Link></Compile>
     <Compile Include="..\..\StyleGuidePlugin\GeneralSurvey.cs"><Link>GeneralSurvey.cs</Link></Compile>
     <Compile Include="..\..\StyleGuidePlugin\IBookSource.cs"><Link>IBookSource.cs</Link></Compile>
+    <Compile Include="..\..\StyleGuidePlugin\Importer.cs"><Link>Importer.cs</Link></Compile>
+    <Compile Include="..\..\StyleGuidePlugin\ChoiceForms.cs"><Link>ChoiceForms.cs</Link></Compile>
+    <Compile Include="..\..\StyleGuidePlugin\TopicEditForm.cs"><Link>TopicEditForm.cs</Link></Compile>
+    <Compile Include="..\..\..\Phils_Checks\PhilsChecksPlugin\RtfViewer.cs"><Link>RtfViewer.cs</Link></Compile>
     <Compile Include="..\..\StyleGuidePlugin\Module.cs"><Link>Module.cs</Link></Compile>
     <Compile Include="..\..\StyleGuidePlugin\ModuleDoc.cs"><Link>ModuleDoc.cs</Link></Compile>
     <Compile Include="..\..\StyleGuidePlugin\ProjectText.cs"><Link>ProjectText.cs</Link></Compile>
@@ -53,6 +57,9 @@
     <Compile Include="Program.cs" />
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="..\..\plugin\StyleGuide_UserGuide.rtf">
+      <LogicalName>StyleGuide.UserGuide.rtf</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="..\..\StyleGuidePlugin\Resources\Punctuation.docx">
       <LogicalName>StyleGuide.Punctuation.docx</LogicalName>
     </EmbeddedResource>

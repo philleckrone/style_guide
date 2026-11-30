@@ -80,6 +80,10 @@
     <Compile Include="SyntaxSurvey.cs" />
     <Compile Include="GeneralSurvey.cs" />
     <Compile Include="IBookSource.cs" />
+    <Compile Include="Importer.cs" />
+    <Compile Include="ChoiceForms.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Module.cs" />
     <Compile Include="ModuleDoc.cs" />
     <Compile Include="ProjectText.cs" />
@@ -88,6 +92,12 @@
     <Compile Include="StyleGuidePlugin.cs" />
     <Compile Include="StyleGuideSession.cs" />
     <Compile Include="Strings.cs" />
+    <Compile Include="TopicEditForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="..\..\Phils_Checks\PhilsChecksPlugin\RtfViewer.cs">
+      <Link>RtfViewer.cs</Link>
+    </Compile>
     <Compile Include="Properties\AssemblyInfo.cs" />
     <!-- Paratext-free readers shared with the Project Settings Report plugin. -->
     <Compile Include="..\..\Project_Settings\ProjectSettingsPlugin\SettingsFile.cs">
@@ -101,6 +111,9 @@
     </Compile>
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="..\plugin\StyleGuide_UserGuide.rtf">
+      <LogicalName>StyleGuide.UserGuide.rtf</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Resources\Punctuation.docx">
       <LogicalName>StyleGuide.Punctuation.docx</LogicalName>
     </EmbeddedResource>

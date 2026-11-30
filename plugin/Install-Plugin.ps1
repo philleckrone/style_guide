@@ -66,7 +66,7 @@ $sourceDir  = Join-Path $PSScriptRoot $folderName
 # delete them, so the folder is not left behind with no plugin in it.
 $oldFiles = @()
 # SHA-256 of each package file, written by make_installers.py.
-$expectedHashes = @{ 'StyleGuidePlugin.ptxplg' = 'dead28bc4c4eab0ff469c82cf779bb19190d1826d1463bc2341ed0af3a40b3b8' }
+$expectedHashes = @{ 'StyleGuidePlugin.ptxplg' = '182de3f4566d994cf0645b5e8a792916aea4cfd69e8b875ab1e80bd6eadfa7cd' }
 # Windows PowerShell by its real path, never through PATH or the current folder.
 $powershellExe = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
 

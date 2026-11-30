@@ -6,6 +6,7 @@ using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Windows.Forms;
+using PhilsShared;
 
 namespace StyleGuide
 {
@@ -13,13 +14,17 @@ namespace StyleGuide
     /// The Style Guide window (modeless): the module's questions on the left; on the right the
     /// topic with NIV's practice, what the survey found in the project, and the team's answer.
     /// Answers are saved in &lt;project&gt;\local\StyleGuide\ when the user moves to another
-    /// question, saves or closes the window.
+    /// question, saves or closes the window. A module can be locked (read-only), its topics
+    /// reworded, and answers imported from a filled-in Word document; F1 shows the user guide.
     /// </summary>
     public sealed class StyleGuideForm : Form
     {
         private static readonly Color AnswerColor = Color.FromArgb(0xFF, 0xF2, 0xCC);   // the module's yellow column
         private static readonly Color SuggestedColor = Color.FromArgb(0xB3, 0x5C, 0x00);
         private static readonly Color ReviewedColor = Color.FromArgb(0x1E, 0x7B, 0x34);
+        private static readonly Color LockedAnswerColor = Color.FromArgb(0xF2, 0xEE, 0xE2);   // the yellow, greyed
+        private static readonly Color LockedColor = Color.FromArgb(0x33, 0x55, 0x99);
+        private const string GuideResource = "StyleGuide.UserGuide.rtf";
 
         private readonly StyleGuideSession session;
         private readonly Strings strings;
@@ -45,6 +50,15 @@ namespace StyleGuide
         private Button exportButton;
         private Label statusLabel;
         private BackgroundWorker worker;
+        private Button lockButton;
+        private Button importButton;
+        private Button editTopicButton;
+        private Button guideButton;
+        private RtfViewer guideViewer;
+        private Label versionLabel;
+        private Button versionButton;
+        /// <summary>Whether each module (Module.All order) is locked, for the Module box.</summary>
+        private readonly bool[] moduleLocked = new bool[Module.All.Length];
 
         public StyleGuideForm(StyleGuideSession session, Strings strings)
         {
@@ -59,8 +73,16 @@ namespace StyleGuide
             Font = new Font(SystemFonts.MessageBoxFont.FontFamily, SystemFonts.MessageBoxFont.SizeInPoints + 2);
             session.Choice = BookChoice.Load(session.ProjectDirectory);
             BuildLayout();
+            ReadModuleLocks();
             LoadAnswers();
             FillTree();
+            ApplyLock();
+            UpdateVersionLine();
+            KeyPreview = true;
+            KeyDown += delegate(object s, KeyEventArgs e)
+            {
+                if (e.KeyCode == Keys.F1) { e.Handled = true; ShowUserGuide(); }
+            };
             Shown += delegate { StartSurvey(); };
             Activated += delegate
             {
@@ -80,6 +102,9 @@ namespace StyleGuide
             moduleBox.SelectedIndex = 0;
             moduleBox.SelectedIndexChanged += delegate { SwitchModule(Module.All[moduleBox.SelectedIndex]); };
             top.Controls.Add(moduleBox);
+            lockButton = new Button { Text = strings.LockModule, AutoSize = true, Margin = new Padding(6, 2, 0, 0) };
+            lockButton.Click += delegate { ToggleLock(); };
+            top.Controls.Add(lockButton);
             booksButton = new Button { AutoSize = true, Margin = new Padding(12, 2, 0, 0) };
             booksButton.Click += delegate { ChooseBooks(); };
             top.Controls.Add(booksButton);
@@ -90,21 +115,37 @@ namespace StyleGuide
             statusLabel = new Label { AutoSize = true, Margin = new Padding(12, 7, 0, 0) };
             top.Controls.Add(statusLabel);
 
-            var bottom = new TableLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, ColumnCount = 4, Padding = new Padding(6, 2, 6, 6) };
+            // Which version of Biblica's module the project uses, and the button to change it.
+            var versionRow = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(6, 0, 6, 4), WrapContents = false };
+            versionLabel = new Label { AutoSize = true, ForeColor = LockedColor, Margin = new Padding(0, 7, 8, 0) };
+            versionRow.Controls.Add(versionLabel);
+            versionButton = new Button { Text = strings.ModuleVersionButton, AutoSize = true, Margin = new Padding(0, 2, 0, 0) };
+            versionButton.Click += delegate { ModuleVersion(); };
+            versionRow.Controls.Add(versionButton);
+
+            var bottom = new TableLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, ColumnCount = 6, Padding = new Padding(6, 2, 6, 6) };
+            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            guideButton = new Button { Text = strings.UserGuide, AutoSize = true };
+            guideButton.Click += delegate { ShowUserGuide(); };
+            importButton = new Button { Text = strings.Import, AutoSize = true };
+            importButton.Click += delegate { ImportWord(); };
             saveButton = new Button { Text = strings.Save, AutoSize = true };
             saveButton.Click += delegate { SaveAnswers(true); };
             exportButton = new Button { Text = strings.Export, AutoSize = true };
             exportButton.Click += delegate { ExportWord(); };
             var closeButton = new Button { Text = strings.Close, AutoSize = true };
             closeButton.Click += delegate { Close(); };
-            bottom.Controls.Add(new Label { AutoSize = true }, 0, 0);
-            bottom.Controls.Add(saveButton, 1, 0);
-            bottom.Controls.Add(exportButton, 2, 0);
-            bottom.Controls.Add(closeButton, 3, 0);
+            bottom.Controls.Add(guideButton, 0, 0);
+            bottom.Controls.Add(new Label { AutoSize = true }, 1, 0);
+            bottom.Controls.Add(importButton, 2, 0);
+            bottom.Controls.Add(saveButton, 3, 0);
+            bottom.Controls.Add(exportButton, 4, 0);
+            bottom.Controls.Add(closeButton, 5, 0);
 
             var split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Vertical, SplitterDistance = 360 };
             tree = new TreeView { Dock = DockStyle.Fill, HideSelection = false, FullRowSelect = true, ShowLines = false };
@@ -117,7 +158,12 @@ namespace StyleGuide
             var right1 = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal };
             var right2 = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal };
             guideBox = new RichTextBox { Dock = DockStyle.Fill, ReadOnly = true, BackColor = SystemColors.Window, BorderStyle = BorderStyle.FixedSingle, DetectUrls = false };
+            var topicBar = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, WrapContents = false, Padding = new Padding(0, 2, 0, 0) };
+            editTopicButton = new Button { Text = strings.EditTopic, AutoSize = true, Margin = new Padding(0) };
+            editTopicButton.Click += delegate { EditTopic(); };
+            topicBar.Controls.Add(editTopicButton);
             right1.Panel1.Controls.Add(guideBox);
+            right1.Panel1.Controls.Add(topicBar);
 
             var found = new GroupBox { Text = strings.Found, Dock = DockStyle.Fill, Padding = new Padding(6) };
             summaryLabel = new Label { Dock = DockStyle.Top, AutoSize = false, Height = 66, Padding = new Padding(0, 2, 0, 4) };
@@ -163,6 +209,7 @@ namespace StyleGuide
             split.Panel2.Padding = new Padding(0, 0, 6, 0);
 
             Controls.Add(split);
+            Controls.Add(versionRow);
             Controls.Add(top);
             Controls.Add(bottom);
 
@@ -197,7 +244,7 @@ namespace StyleGuide
             tree.Nodes.Clear();
             TreeNode sectionNode = null;
             string section = null;
-            foreach (Question q in module.Questions)
+            foreach (Question q in session.QuestionsOf(module))
             {
                 string name = q.Section.Length > 0 ? q.Section : strings.ModelSection;
                 if (name != section)
@@ -232,7 +279,8 @@ namespace StyleGuide
         private string ShortTopic(Question q)
         {
             // A row with no topic but NIV text (Lists: "English readers are used to...") is named by that text.
-            string topic = q.Topic.Trim().Length > 0 ? q.Topic : q.Niv;
+            string topic = q.TopicWith(answers.TopicFor(q.Id));
+            if (topic.Trim().Length == 0) topic = q.Niv;
             string[] lines = topic.Trim().Split('\n');
             string first = lines[0].Trim();
             // Lines that are only markers ("\q1", "\q2") are joined and named by the line after them.
@@ -283,9 +331,22 @@ namespace StyleGuide
             bool enabled = q != null;
             answerBox.Enabled = reviewedBox.Enabled = enabled;
             useSurveyButton.Enabled = false;
-            if (q == null) return;
+            if (q == null)
+            {
+                ApplyLock();
+                return;
+            }
 
-            AppendGuide(strings.Topic, q.Topic);
+            string edited = answers.TopicFor(q.Id);
+            if (edited != null)
+            {
+                AppendGuide(strings.TopicEdited, q.TopicWith(edited));
+                AppendGuide(strings.BiblicaWording, q.Topic);
+            }
+            else
+            {
+                AppendGuide(strings.Topic, q.Topic);
+            }
             if (q.Niv.Length > 0) AppendGuide(strings.Niv, q.Niv);
             if (q.Prompt.Length > 0) AppendGuide(strings.InTheForm, q.Prompt);
             guideBox.SelectionStart = 0;
@@ -302,6 +363,7 @@ namespace StyleGuide
                 answerNote.Text = a.State == AnswerState.Suggested && a.Text.Length > 0 ? strings.SuggestedNote : "";
             }
             loadingAnswer = false;
+            ApplyLock();
         }
 
         private void AppendGuide(string heading, string body)
@@ -332,7 +394,7 @@ namespace StyleGuide
                 if (verses != null && verses.Examples.Count > 0) AddPattern(verses);
                 if (f != null) foreach (Pattern p in f.Patterns) AddPattern(p);
             }
-            useSurveyButton.Enabled = f != null && f.Summary.Length > 0;
+            useSurveyButton.Enabled = f != null && f.Summary.Length > 0 && !answers.Locked;
             patternList.EndUpdate();
             if (patternList.Items.Count > 0) patternList.Items[0].Selected = true;
         }
@@ -398,7 +460,7 @@ namespace StyleGuide
 
         private void AnswerEdited()
         {
-            if (loadingAnswer || current == null) return;
+            if (loadingAnswer || current == null || answers.Locked) return;
             // Typing makes it the team's answer.
             loadingAnswer = true;
             reviewedBox.Checked = answerBox.Text.Trim().Length > 0;
@@ -411,7 +473,7 @@ namespace StyleGuide
         /// <summary>Copies the answer box into the answers (not yet to disk).</summary>
         private void StoreAnswer()
         {
-            if (current == null || loadingAnswer) return;
+            if (current == null || loadingAnswer || answers.Locked) return;
             string text = answerBox.Text.Replace("\r\n", "\n").TrimEnd();
             Answer old = answers.Get(current.Id);
             AnswerState state = reviewedBox.Checked ? AnswerState.Reviewed : AnswerState.Suggested;
@@ -424,6 +486,7 @@ namespace StyleGuide
 
         private void UseSurvey()
         {
+            if (answers.Locked) return;
             Finding f = current != null ? session.FindingFor(current) : null;
             if (f == null || f.Summary.Length == 0) return;
             loadingAnswer = true;
@@ -443,12 +506,15 @@ namespace StyleGuide
             module = next;
             current = null;
             LoadAnswers();
+            moduleLocked[Array.IndexOf(Module.All, module)] = answers.Locked;
             if (session.IsSurveyed(module) && session.Prefill(module, answers) > 0)
             {
                 dirty = true;
                 SaveAnswers(false);
             }
             FillTree();
+            ApplyLock();
+            UpdateVersionLine();
             if (session.IsSurveyed(module)) ShowStatus();
             else if (session.Surveyed) RunSurvey(false);
         }
@@ -480,7 +546,7 @@ namespace StyleGuide
             try
             {
                 answers.Module = module.Name;
-                answers.DocVersion = module.Doc.Version;
+                answers.DocVersion = session.DocOf(module).Version;
                 answers.Save(path);
                 dirty = false;
                 statusLabel.Text = string.Format(strings.Saved, path);
@@ -496,7 +562,7 @@ namespace StyleGuide
             StoreAnswer();
             var map = new Dictionary<Question, string>();
             int unreviewed = 0;
-            foreach (Question q in module.Questions)
+            foreach (Question q in session.QuestionsOf(module))
             {
                 Answer a = answers.Get(q.Id);
                 if (a == null || a.Text.Trim().Length == 0) continue;
@@ -510,12 +576,18 @@ namespace StyleGuide
                 if (r == DialogResult.Cancel) return;
                 includeSuggested = r == DialogResult.Yes;
             }
-            foreach (Question q in module.Questions)
+            foreach (Question q in session.QuestionsOf(module))
             {
                 Answer a = answers.Get(q.Id);
                 if (a == null || a.Text.Trim().Length == 0) continue;
                 if (a.State == AnswerState.Suggested && !includeSuggested) continue;
                 map[q] = a.Text;
+            }
+            var topics = new Dictionary<Question, string>();
+            foreach (Question q in session.QuestionsOf(module))
+            {
+                string t = answers.TopicFor(q.Id);
+                if (t != null) topics[q] = t;
             }
 
             string language = session.Setting("Language");
@@ -529,7 +601,7 @@ namespace StyleGuide
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
                 try
                 {
-                    using (Stream template = module.OpenTemplate()) module.Doc.Export(template, map, dialog.FileName);
+                    using (Stream template = session.OpenTemplate(module)) session.DocOf(module).Export(template, map, topics, dialog.FileName);
                 }
                 catch (Exception ex)
                 {
@@ -555,6 +627,387 @@ namespace StyleGuide
         {
             foreach (char c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');
             return name;
+        }
+
+        // ------------------------------------------------------------ topics
+
+        /// <summary>Rewords the shown question's topic for this project (or restores Biblica's).</summary>
+        private void EditTopic()
+        {
+            if (current == null || answers.Locked) return;
+            StoreAnswer();
+            Question q = current;
+            string fixedPart = q.TopicCells.Count > 1
+                ? string.Join("\n", q.TopicCells.Take(q.TopicCells.Count - 1).Where(t => t.Trim().Length > 0).ToArray())
+                : null;
+            using (var dialog = new TopicEditForm(q.TopicCellText, answers.TopicFor(q.Id), fixedPart, strings, Font))
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                if (dialog.Result == answers.TopicFor(q.Id)) return;
+                if (dialog.Result == null) answers.Topics.Remove(q.Id);
+                else answers.Topics[q.Id] = dialog.Result;
+            }
+            dirty = true;
+            SaveAnswers(false);
+            UpdateNode(q);
+            ShowQuestion(q);
+        }
+
+        // ------------------------------------------------------------ lock
+
+        /// <summary>Reads whether each module is locked, for the Module box.</summary>
+        private void ReadModuleLocks()
+        {
+            for (int i = 0; i < Module.All.Length; i++)
+            {
+                try
+                {
+                    string path = session.AnswersPath(Module.All[i]);
+                    moduleLocked[i] = path != null && AnswerSet.Load(path).Locked;
+                }
+                catch (Exception)
+                {
+                    moduleLocked[i] = false;   // LoadAnswers reports a broken file when the module is shown
+                }
+                UpdateModuleItem(i);
+            }
+        }
+
+        private void UpdateModuleItem(int i)
+        {
+            string text = Module.All[i].Name + (moduleLocked[i] ? strings.LockedSuffix : "");
+            if ((string)moduleBox.Items[i] != text) moduleBox.Items[i] = text;
+        }
+
+        /// <summary>Makes the window read-only or editable for the shown module.</summary>
+        private void ApplyLock()
+        {
+            bool locked = answers.Locked;
+            int index = Array.IndexOf(Module.All, module);
+            if (index >= 0 && moduleLocked[index] != locked)
+            {
+                moduleLocked[index] = locked;
+                UpdateModuleItem(index);
+            }
+            lockButton.Text = locked ? strings.UnlockModule : strings.LockModule;
+            importButton.Enabled = !locked;
+            versionButton.Enabled = !locked;
+            editTopicButton.Enabled = current != null && !locked;
+            answerBox.ReadOnly = locked;
+            answerBox.BackColor = locked ? LockedAnswerColor : AnswerColor;
+            reviewedBox.Enabled = current != null && !locked;
+            if (locked)
+            {
+                useSurveyButton.Enabled = false;
+                answerNote.ForeColor = LockedColor;
+                answerNote.Text = (answers.LockedOn.Length > 0 ? string.Format(strings.LockedNote, answers.LockedOn) : strings.LockedNoteNoDate);
+            }
+            else if (answerNote.ForeColor == LockedColor)
+            {
+                answerNote.ForeColor = SuggestedColor;
+                answerNote.Text = "";
+            }
+        }
+
+        private void ToggleLock()
+        {
+            if (!answers.Locked)
+            {
+                StoreAnswer();
+                answers.Locked = true;
+                answers.LockedOn = DateTime.Now.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+            }
+            else
+            {
+                if (MessageBox.Show(this, string.Format(strings.UnlockConfirm, module.Name), strings.Title,
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+                answers.Locked = false;
+                answers.LockedOn = "";
+                // Suggestions held back while locked are filled in now.
+                if (session.IsSurveyed(module)) session.Prefill(module, answers);
+            }
+            dirty = true;
+            // Show the new state first: saving stores the answer box (see ImportWord).
+            foreach (TreeNode section in tree.Nodes)
+                foreach (TreeNode node in section.Nodes)
+                    UpdateNode((Question)node.Tag, node);
+            ShowQuestion(current);
+            SaveAnswers(false);
+        }
+
+        // ------------------------------------------------------------ import
+
+        /// <summary>Brings the answers (and reworded topics) in from a filled-in module document.</summary>
+        private void ImportWord()
+        {
+            if (answers.Locked) return;
+            StoreAnswer();
+            string path;
+            using (var dialog = new OpenFileDialog())
+            {
+                dialog.Filter = strings.ImportFilter;
+                dialog.InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                path = dialog.FileName;
+            }
+            FilledDoc doc;
+            try
+            {
+                using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                    doc = ModuleDoc.ReadFilled(file);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, string.Format(strings.ImportNotDocx, ex.Message), strings.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            string title;
+            Module of = Importer.ModuleOf(doc, out title);
+            if (of != null && of != module)
+            {
+                if (MessageBox.Show(this, string.Format(strings.ImportOtherModule, of.Name, module.Name), strings.Title,
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                moduleBox.SelectedIndex = Array.IndexOf(Module.All, of);   // switches the module
+                if (module != of) return;
+                if (answers.Locked)
+                {
+                    MessageBox.Show(this, strings.LockedNoteNoDate, strings.Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+            }
+            else if (of == null)
+            {
+                if (MessageBox.Show(this, string.Format(strings.ImportUnknownModule, title, module.Name), strings.Title,
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            }
+
+            // A team may have added its own answer column after the yellow one: ask which to read.
+            int column = doc.Columns[doc.Columns.Count - 1].Offset;
+            if (doc.Columns.Count > 1)
+            {
+                using (var choose = new ColumnChoiceForm(doc.Columns, strings, Font))
+                {
+                    if (choose.ShowDialog(this) != DialogResult.OK) return;
+                    column = choose.Offset;
+                }
+            }
+            ModuleDoc moduleDoc = session.DocOf(module);
+            ImportResult result = Importer.Match(moduleDoc, doc, column);
+            if (result.Matches.Count == 0)
+            {
+                MessageBox.Show(this, string.Format(strings.ImportNothing, module.Name) + VersionsText(doc.Version, moduleDoc.Version) + UnmatchedText(result), strings.Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            bool overwrite = false;
+            int conflicts = Importer.Conflicts(result, answers);
+            if (conflicts > 0)
+            {
+                DialogResult r = MessageBox.Show(this, string.Format(strings.ImportOverwrite, conflicts), strings.Title,
+                    MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+                if (r == DialogResult.Cancel) return;
+                overwrite = r == DialogResult.Yes;
+            }
+            ImportCounts counts = Importer.Apply(result, answers, overwrite);
+            dirty = true;
+            // Show the shown question's imported answer BEFORE saving: saving stores the
+            // answer box, which still holds the old text, over the imported answer.
+            foreach (TreeNode section in tree.Nodes)
+                foreach (TreeNode node in section.Nodes)
+                    UpdateNode((Question)node.Tag, node);
+            ShowQuestion(current);
+            SaveAnswers(false);
+            if (session.IsSurveyed(module) && worker == null) ShowStatus();
+            MessageBox.Show(this, string.Format(strings.ImportSummary, Path.GetFileName(path), counts.Added, counts.Same, counts.Replaced, counts.Kept, counts.Topics)
+                + VersionsText(doc.Version, moduleDoc.Version) + SimilarText(result) + UnmatchedText(result), strings.Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
+        /// <summary>The document's version beside the module's, when they differ (for the import's message).</summary>
+        private string VersionsText(string docVersion, string moduleVersion)
+        {
+            if (docVersion.Length == 0 || moduleVersion.Length == 0 || Importer.Same(docVersion, moduleVersion)) return "";
+            string text = string.Format(strings.ImportVersions, docVersion, moduleVersion);
+            if (ModuleDoc.CompareVersions(docVersion, moduleVersion) > 0) text += strings.ImportNewerDoc;
+            return text;
+        }
+
+        /// <summary>The questions matched only by similar wording (the first 20), for the import's message.</summary>
+        private string SimilarText(ImportResult result)
+        {
+            List<ImportMatch> similar = result.Matches.Where(m => m.Similar && m.Answer.Length > 0).ToList();
+            if (similar.Count == 0) return "";
+            var sb = new System.Text.StringBuilder(string.Format(strings.ImportSimilar, similar.Count));
+            foreach (ImportMatch m in similar.Take(20)) sb.Append("\n- ").Append(Shorten(m.Question.Topic));
+            if (similar.Count > 20) sb.Append("\n...");
+            return sb.ToString();
+        }
+
+        private static string Shorten(string topic)
+        {
+            topic = topic.Trim().Split('\n')[0].Trim();
+            return topic.Length > 70 ? topic.Substring(0, 67) + "..." : topic;
+        }
+
+        /// <summary>The rows that matched no question (the first 20), for the import's message.</summary>
+        private string UnmatchedText(ImportResult result)
+        {
+            if (result.Unmatched.Count == 0) return "";
+            var sb = new System.Text.StringBuilder(string.Format(strings.ImportUnmatched, result.Unmatched.Count));
+            foreach (DocRow row in result.Unmatched.Take(20))
+            {
+                string topic = ModuleDoc.ComposeTopic(row.TopicCells, row.Niv, true).Trim();
+                if (topic.Length == 0) topic = row.Answer.Trim();
+                topic = topic.Split('\n')[0].Trim();
+                if (topic.Length > 70) topic = topic.Substring(0, 67) + "...";
+                sb.Append("\n- ").Append(topic);
+            }
+            if (result.Unmatched.Count > 20) sb.Append("\n...");
+            return sb.ToString();
+        }
+
+        // ------------------------------------------------------------ module version
+
+        /// <summary>The line under the top bar: Biblica's module and its version, built in or this project's.</summary>
+        private void UpdateVersionLine()
+        {
+            ModuleDoc d = session.DocOf(module);
+            string where;
+            string problem = session.UpdateProblem(module);
+            if (session.IsUpdated(module)) where = strings.ModuleVersionUpdated;
+            else if (problem != null) where = string.Format(strings.ModuleVersionProblem, problem);
+            else where = strings.ModuleVersionBuiltIn;
+            versionLabel.Text = string.Format(strings.ModuleVersionLine, module.Name, d.Version.Length > 0 ? d.Version : strings.ModuleVersionUnknown) + where;
+        }
+
+        /// <summary>Shows the module's version; loads a newer Biblica form for this project, or goes back to the built-in one.</summary>
+        private void ModuleVersion()
+        {
+            if (answers.Locked) return;
+            if (worker != null)
+            {
+                MessageBox.Show(this, strings.WaitForSurvey, strings.Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            ModuleDoc now = session.DocOf(module);
+            bool updated = session.IsUpdated(module);
+            string version = now.Version.Length > 0 ? now.Version : strings.ModuleVersionUnknown;
+            string intro = string.Format(strings.ModuleVersionIntro, module.Name, version, updated ? strings.ModuleVersionUpdated : strings.ModuleVersionBuiltIn);
+            ModuleVersionForm.Action choice;
+            using (var form = new ModuleVersionForm(intro, string.Format(strings.UseBuiltIn, module.Doc.Version), updated, strings, Font))
+            {
+                if (form.ShowDialog(this) != DialogResult.OK) return;
+                choice = form.Choice;
+            }
+            if (choice == ModuleVersionForm.Action.UseBuiltIn)
+            {
+                if (MessageBox.Show(this, string.Format(strings.RevertConfirm, module.Doc.Version, module.Name), strings.Title,
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+                SaveAnswers(false);
+                try
+                {
+                    session.UseBuiltIn(module);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(this, string.Format(strings.Error, ex.Message), strings.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                ReloadModule();
+                return;
+            }
+
+            string path;
+            using (var dialog = new OpenFileDialog())
+            {
+                dialog.Filter = strings.ImportFilter;
+                dialog.InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                path = dialog.FileName;
+            }
+            ModuleDoc newer;
+            UpdateReport report;
+            try
+            {
+                newer = StyleGuideSession.ReadUpdate(module, path, out report);
+            }
+            catch (InvalidDataException ex)
+            {
+                MessageBox.Show(this, string.Format(strings.UpdateNotThisModule, module.Name, ex.Message), strings.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, string.Format(strings.ImportNotDocx, ex.Message), strings.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            if (report.LooksFilledIn)
+            {
+                MessageBox.Show(this, strings.UpdateFilledIn, strings.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            string newVersion = newer.Version.Length > 0 ? newer.Version : strings.ModuleVersionUnknown;
+            if (ModuleDoc.CompareVersions(newer.Version, now.Version) <= 0
+                && MessageBox.Show(this, string.Format(strings.UpdateNotNewer, newVersion, version), strings.Title,
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            if (MessageBox.Show(this, string.Format(strings.UpdateSummary, newVersion, module.Name, report.Kept.Count, report.Reworded.Count, report.New.Count, report.Gone.Count),
+                strings.Title, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            SaveAnswers(false);
+            try
+            {
+                session.UseUpdate(module, path);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, string.Format(strings.Error, ex.Message), strings.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            ReloadModule();
+            statusLabel.Text = string.Format(strings.UpdateDone, module.Name, newVersion);
+        }
+
+        /// <summary>After the module's document changed: its questions again, and its survey (new questions may get suggestions).</summary>
+        private void ReloadModule()
+        {
+            current = null;
+            FillTree();
+            ApplyLock();
+            UpdateVersionLine();
+            if (session.Surveyed) RunSurvey(false);
+        }
+
+        // ------------------------------------------------------------ user guide
+
+        /// <summary>Shows the user guide (embedded in the plugin) in a window of its own.</summary>
+        private void ShowUserGuide()
+        {
+            if (guideViewer != null && !guideViewer.IsDisposed)
+            {
+                guideViewer.Activate();
+                return;
+            }
+            try
+            {
+                byte[] data;
+                using (Stream s = typeof(StyleGuideForm).Assembly.GetManifestResourceStream(GuideResource))
+                {
+                    if (s == null) throw new FileNotFoundException(GuideResource);
+                    using (var m = new MemoryStream())
+                    {
+                        s.CopyTo(m);
+                        data = m.ToArray();
+                    }
+                }
+                string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StyleGuide");
+                Directory.CreateDirectory(dir);
+                string path = Path.Combine(dir, "StyleGuide_UserGuide.rtf");
+                if (!File.Exists(path) || !File.ReadAllBytes(path).SequenceEqual(data)) File.WriteAllBytes(path, data);
+                guideViewer = RtfViewer.Open(this, path, strings.UserGuideTitle,
+                    new RtfViewer.Texts { OpenElsewhere = strings.OpenElsewhere, Close = strings.Close, CannotOpenElsewhere = strings.CannotOpenElsewhere });
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, string.Format(strings.Error, ex.Message), strings.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
         }
 
         // ------------------------------------------------------------ survey
@@ -636,7 +1089,7 @@ namespace StyleGuide
         private void ShowStatus()
         {
             int answered = 0, suggested = 0;
-            foreach (Question q in module.Questions)
+            foreach (Question q in session.QuestionsOf(module))
             {
                 Answer a = answers.Get(q.Id);
                 if (a == null || a.Text.Trim().Length == 0) continue;
@@ -646,8 +1099,8 @@ namespace StyleGuide
             // Bible books only, as "books read" counts them.
             int left = session.Text.NotChosen.Count(b => Books.IsScripture(Books.Code(b)));
             statusLabel.Text = left > 0
-                ? string.Format(strings.SurveyDoneSome, session.Text.BookCount, session.Text.BookCount + left, session.Text.VerseCount, answered, module.Questions.Count, suggested)
-                : string.Format(strings.SurveyDone, session.Text.BookCount, session.Text.VerseCount, answered, module.Questions.Count, suggested);
+                ? string.Format(strings.SurveyDoneSome, session.Text.BookCount, session.Text.BookCount + left, session.Text.VerseCount, answered, session.QuestionsOf(module).Count, suggested)
+                : string.Format(strings.SurveyDone, session.Text.BookCount, session.Text.VerseCount, answered, session.QuestionsOf(module).Count, suggested);
         }
 
         // ------------------------------------------------------------ books

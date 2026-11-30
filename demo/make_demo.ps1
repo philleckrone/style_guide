@@ -542,6 +542,91 @@ if ($xmlText -notmatch [regex]::Escape($typed)) { throw 'the typed answer is not
 $wordStep = WordStep 's10_word' $exportFile $typed
 if ($wordStep) { $script:steps += $wordStep }
 
+# Import from Word (1.17): a Punctuation module the team filled in earlier, made here by the test
+# host's export. Its sent-question differs from the answer reviewed above (the question: No, keep
+# ours); sent-general replaces the survey's suggestion; the others are new. Windows' Open dialog
+# is never captured (it shows the user's Documents folder).
+$importXml = Join-Path $Work 'import_answers.xml'
+$importDoc = Join-Path $Work 'import\PDT15 Punctuation Module (team).docx'
+New-Item -ItemType Directory -Force (Split-Path $importDoc) | Out-Null
+@'
+<?xml version="1.0" encoding="utf-8"?>
+<Answers module="Punctuation" docVersion="">
+  <Answer id="punct-guide" state="reviewed">We follow the Ortografia of the Real Academia Espanola (2010).</Answer>
+  <Answer id="sent-general" state="reviewed">Every sentence ends with a period, a question mark or an exclamation mark.</Answer>
+  <Answer id="sent-question" state="reviewed">Questions end with a question mark.</Answer>
+  <Answer id="comma-clauses" state="reviewed">A comma before pero and sino when they join two clauses.</Answer>
+  <Answer id="comma-relative" state="reviewed">No comma before a relative clause that tells which one is meant.</Answer>
+  <Answer id="comma-intro" state="reviewed">A comma after a long introductory phrase, not after a short one.</Answer>
+  <Answer id="semicolon-complex" state="reviewed">We avoid semicolons in lists and use commas instead.</Answer>
+</Answers>
+'@ | Set-Content -LiteralPath $importXml -Encoding UTF8
+& $Exe export $proj $importDoc $importXml | Out-Null
+if (-not (Test-Path -LiteralPath $importDoc)) { throw 'could not make the document to import' }
+$import = Need '^Import from Word'
+Press $import
+$openDlg = DialogTitled 'Open'
+$nameBox = $openDlg.FindFirst($Scope::Descendants, (New-Object Windows.Automation.PropertyCondition ($AE::AutomationIdProperty, '1148')))
+if (-not $nameBox) { throw 'the file name box of Open was not found' }
+$nameEdit = $nameBox.FindFirst($Scope::Descendants, (New-Object Windows.Automation.PropertyCondition ($AE::ControlTypeProperty, $CT::Edit)))
+if (-not $nameEdit) { $nameEdit = $nameBox }
+[MsWin]::SetText((Hwnd $nameEdit), $importDoc)
+$openBtn = $openDlg.FindFirst($Scope::Children, (New-Object Windows.Automation.PropertyCondition ($AE::AutomationIdProperty, '1')))
+Press $openBtn
+$ask = DialogTitled 'Style Guide'
+$askText = InDialog $ask 'answers in the document differ'
+$no = InDialog $ask '^&?No$'
+Step 's11_import' @(@($import), @($askText), @($no)) 2
+Press $no
+$sum = DialogTitled 'Style Guide'
+$sumText = InDialog $sum '^Imported from'
+Step 's11b_imported' @(@($sumText), @(TreeEl)) -1
+Press (InDialog $sum '^OK$')
+[xml]$ax = Get-Content -LiteralPath $answersFile -Encoding UTF8
+$kept = $ax.Answers.Answer | Where-Object { $_.id -eq 'sent-question' }
+$new = $ax.Answers.Answer | Where-Object { $_.id -eq 'comma-clauses' }
+if ($kept.'#text' -notmatch [regex]::Escape($typed)) { throw "the team's answer was not kept: $($kept.OuterXml)" }
+if (-not $new -or $new.state -ne 'reviewed' -or $new.'#text' -notmatch '^A comma before pero') { throw "comma-clauses was not imported: $($new.OuterXml)" }
+"imported: $($sumText.Current.Name -replace '\s+', ' ')"
+
+# Edit topic (1.17): reword the question mark's topic for this project.
+SelectRow $qRow 'QUESTION MARK|question mark'
+$editTopic = Need '^Edit topic'
+Press $editTopic
+$tdlg = DialogTitled 'Topic wording for this project'
+$tboxes = @(@($tdlg.FindAll($Scope::Descendants, [Windows.Automation.Condition]::TrueCondition)) | Where-Object { $_.Current.ClassName -match '\.EDIT\.' } | Sort-Object { $_.Current.BoundingRectangle.Y })
+if ($tboxes.Count -ne 2) { throw "the topic dialog has $($tboxes.Count) text boxes, not 2" }
+$wording = 'Question marks: the inverted question mark that opens a question, and the question mark that ends it'
+[MsWin]::SetText((Hwnd $tboxes[0]), $wording)
+Start-Sleep -Milliseconds 500
+$restore = InDialog $tdlg "^Restore Biblica"
+$tok = InDialog $tdlg '^OK$'
+Step 's12_topic' @(@($tboxes[0]), @($tboxes[1]), @($restore), @($tok)) 0
+Press $tok
+Start-Sleep -Milliseconds 600
+Step 's12b_reworded' @(@(RowEl $qRow), @(GuideEl)) -1
+[xml]$ax = Get-Content -LiteralPath $answersFile -Encoding UTF8
+$tp = $ax.Answers.Topic | Where-Object { $_.id -eq 'sent-question' }
+if (-not $tp -or $tp.'#text' -ne $wording) { throw "the topic was not saved: $($tp.OuterXml)" }
+
+# Lock module (1.17): the answers become read-only.
+$lockBtn = Need '^Lock module$'
+Press $lockBtn
+Start-Sleep -Milliseconds 500
+$unlockBtn = Need '^Unlock module'
+$lockNote = Need '^Locked on '
+Step 's13_lock' @(@($unlockBtn), @(AnswerEl), @($lockNote), @(ComboEl)) 0
+[xml]$ax = Get-Content -LiteralPath $answersFile -Encoding UTF8
+if ($ax.Answers.locked -ne 'yes') { throw 'the module was not saved as locked' }
+
+# The user guide (1.17): its own window, in front of the tool's.
+$guideBtn = Need '^User guide$'
+Press $guideBtn
+$viewer = DialogTitled 'Style Guide - User guide'
+Start-Sleep -Milliseconds 1200
+Step 's14_guide' @(@($guideBtn), @($viewer)) 0
+Press (InDialog $viewer '^Close$')
+
 # Another module: the list open on Quotations; each module is surveyed the first time it is shown.
 $combo = ComboEl
 $before = StatusText
@@ -573,7 +658,7 @@ Press (InDialog $chooser '^Cancel$')
 $script:proc.Kill(); $script:proc.WaitForExit(5000) | Out-Null
 RemoveDemoProject
 # The order of the video: the Word page after the export question, then the other module.
-$order = 's01_biblica', 's02_tree', 's03_question', 's04_found', 's05_reviewed', 's09_export', 's10_word', 's06_module', 's07_quotes', 's08_books'
+$order = 's01_biblica', 's02_tree', 's03_question', 's04_found', 's05_reviewed', 's09_export', 's10_word', 's11_import', 's11b_imported', 's12_topic', 's12b_reworded', 's13_lock', 's14_guide', 's06_module', 's07_quotes', 's08_books'
 $script:steps = @($order | ForEach-Object { $id = $_; $script:steps | Where-Object { $_.Id -eq $id } })
 $script:steps | Export-Clixml -LiteralPath $stepsFile
 }

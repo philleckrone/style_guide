@@ -22,13 +22,27 @@ namespace StyleGuide
 
     /// <summary>
     /// The team's answers for one module, in &lt;project&gt;\local\StyleGuide\&lt;Module&gt;.xml
-    /// (not shared by Send/Receive). Answers whose id the module no longer has are kept.
+    /// (not shared by Send/Receive). Answers whose id the module no longer has are kept. The same
+    /// file holds the team's wording of topics (Topic elements) and whether the module is locked.
     /// </summary>
     public sealed class AnswerSet
     {
         public readonly Dictionary<string, Answer> Answers = new Dictionary<string, Answer>(StringComparer.Ordinal);
+        /// <summary>The team's wording of a topic cell, by question id (Biblica's wording when missing).</summary>
+        public readonly Dictionary<string, string> Topics = new Dictionary<string, string>(StringComparer.Ordinal);
         public string Module = "";
         public string DocVersion = "";
+        /// <summary>A locked module's answers and topics are read-only in the window, and the survey leaves them alone.</summary>
+        public bool Locked;
+        /// <summary>When it was locked (yyyy-MM-dd HH:mm), or "".</summary>
+        public string LockedOn = "";
+
+        /// <summary>The team's wording of the question's topic cell, or null.</summary>
+        public string TopicFor(string id)
+        {
+            string t;
+            return Topics.TryGetValue(id, out t) && t.Length > 0 ? t : null;
+        }
 
         public static string PathFor(string projectDir, string module)
         {
@@ -52,6 +66,14 @@ namespace StyleGuide
             XmlElement root = doc.DocumentElement;
             set.Module = root.GetAttribute("module");
             set.DocVersion = root.GetAttribute("docVersion");
+            set.Locked = root.GetAttribute("locked") == "yes";
+            set.LockedOn = root.GetAttribute("lockedOn");
+            foreach (XmlElement e in root.SelectNodes("Topic"))
+            {
+                string id = e.GetAttribute("id");
+                string text = e.InnerText.Replace("\r\n", "\n");
+                if (id.Length > 0 && text.Length > 0) set.Topics[id] = text;
+            }
             foreach (XmlElement e in root.SelectNodes("Answer"))
             {
                 string id = e.GetAttribute("id");
@@ -79,6 +101,11 @@ namespace StyleGuide
                 w.WriteStartElement("Answers");
                 w.WriteAttributeString("module", Module);
                 w.WriteAttributeString("docVersion", DocVersion);
+                if (Locked)
+                {
+                    w.WriteAttributeString("locked", "yes");
+                    if (LockedOn.Length > 0) w.WriteAttributeString("lockedOn", LockedOn);
+                }
                 foreach (KeyValuePair<string, Answer> pair in Answers)
                 {
                     if (pair.Value.Text.Length == 0) continue;
@@ -88,10 +115,31 @@ namespace StyleGuide
                     w.WriteString(pair.Value.Text);
                     w.WriteEndElement();
                 }
+                foreach (KeyValuePair<string, string> pair in Topics)
+                {
+                    if (pair.Value.Length == 0) continue;
+                    w.WriteStartElement("Topic");
+                    w.WriteAttributeString("id", pair.Key);
+                    w.WriteString(pair.Value);
+                    w.WriteEndElement();
+                }
                 w.WriteEndElement();
             }
-            if (File.Exists(path)) File.Replace(temp, path, null);
-            else File.Move(temp, path);
+            // A virus scanner may still hold a file just written: try again a few times.
+            for (int attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    if (File.Exists(path)) File.Replace(temp, path, null);
+                    else File.Move(temp, path);
+                    return;
+                }
+                catch (IOException)
+                {
+                    if (attempt >= 5) throw;
+                    System.Threading.Thread.Sleep(150 * attempt);
+                }
+            }
         }
     }
 }

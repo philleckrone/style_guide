@@ -90,7 +90,7 @@ namespace StyleGuide
                 case "Syntax": SyntaxSurvey.Run(text, settings, found); break;
                 default:
                     // The draft modules: each question's key says what to look up (GeneralSurvey).
-                    GeneralSurvey.Run(text, settings, dir, module.Questions.Select(q => q.SurveyKey).Where(k => k.Length > 0), found);
+                    GeneralSurvey.Run(text, settings, dir, QuestionsOf(module).Select(q => q.SurveyKey).Where(k => k.Length > 0), found);
                     break;
             }
             lock (gate)
@@ -197,6 +197,119 @@ namespace StyleGuide
             return Source.ProjectDirectory == null ? null : AnswerSet.PathFor(Source.ProjectDirectory, module.FileName);
         }
 
+        // ------------------------------------------------------------ the project's module documents
+
+        private readonly Dictionary<string, ModuleDoc> docs = new Dictionary<string, ModuleDoc>();
+        private readonly Dictionary<string, string> docProblems = new Dictionary<string, string>();
+
+        /// <summary>
+        /// Where a newer version of the module, loaded for this project, is kept:
+        /// &lt;project&gt;\local\StyleGuide\modules\&lt;FileName&gt;.docx (null without a project folder).
+        /// </summary>
+        public string UpdatedPath(Module module)
+        {
+            string answers = AnswersPath(module);
+            return answers == null ? null : Path.Combine(Path.Combine(Path.GetDirectoryName(answers), "modules"), module.FileName + ".docx");
+        }
+
+        /// <summary>Whether this project uses its own (newer) copy of the module's document.</summary>
+        public bool IsUpdated(Module module)
+        {
+            return DocOf(module) != module.Doc;
+        }
+
+        /// <summary>Why the project's copy could not be used (it was then ignored), or null.</summary>
+        public string UpdateProblem(Module module)
+        {
+            string p;
+            lock (docs) return docProblems.TryGetValue(module.FileName, out p) ? p : null;
+        }
+
+        /// <summary>
+        /// The module's document for this project: the newer copy the project loaded (its questions
+        /// mapped onto the built-in ids, ModuleDoc.MapFrom), or the built-in one.
+        /// </summary>
+        public ModuleDoc DocOf(Module module)
+        {
+            lock (docs)
+            {
+                ModuleDoc d;
+                if (docs.TryGetValue(module.FileName, out d)) return d;
+                d = module.Doc;
+                docProblems.Remove(module.FileName);
+                string path = UpdatedPath(module);
+                if (path != null && File.Exists(path))
+                {
+                    try
+                    {
+                        using (Stream s = File.OpenRead(path)) d = ModuleDoc.Load(s);
+                        if (d.Questions.Count == 0) throw new InvalidDataException("no questions found");
+                        d.MapFrom(module.Doc);
+                    }
+                    catch (Exception ex)
+                    {
+                        docProblems[module.FileName] = ex.Message;
+                        d = module.Doc;
+                    }
+                }
+                docs[module.FileName] = d;
+                return d;
+            }
+        }
+
+        public List<Question> QuestionsOf(Module module)
+        {
+            return DocOf(module).Questions;
+        }
+
+        /// <summary>The module's form for Export: the project's copy, or the built-in one.</summary>
+        public Stream OpenTemplate(Module module)
+        {
+            return IsUpdated(module) ? File.OpenRead(UpdatedPath(module)) : module.OpenTemplate();
+        }
+
+        /// <summary>
+        /// Reads a newer version of the module (Biblica's blank form) and maps its questions, without
+        /// using it yet. Throws InvalidDataException when it is not this module's form.
+        /// </summary>
+        public static ModuleDoc ReadUpdate(Module module, string path, out UpdateReport report)
+        {
+            byte[] data = File.ReadAllBytes(path);
+            FilledDoc filled;
+            using (var s = new MemoryStream(data)) filled = ModuleDoc.ReadFilled(s);
+            string title;
+            Module of = Importer.ModuleOf(filled, out title);
+            if (of != module) throw new InvalidDataException(of == null ? "not a module" : "module " + of.Name);
+            ModuleDoc d;
+            using (var s = new MemoryStream(data)) d = ModuleDoc.Load(s);
+            if (d.Questions.Count == 0) throw new InvalidDataException("no questions found");
+            report = d.MapFrom(module.Doc);
+            return d;
+        }
+
+        /// <summary>Uses the file as the project's version of the module (copied into the project's local folder).</summary>
+        public void UseUpdate(Module module, string path)
+        {
+            string target = UpdatedPath(module);
+            Directory.CreateDirectory(Path.GetDirectoryName(target));
+            File.Copy(path, target, true);
+            Forget(module);
+        }
+
+        /// <summary>Goes back to the built-in version of the module (the project's copy is deleted).</summary>
+        public void UseBuiltIn(Module module)
+        {
+            string target = UpdatedPath(module);
+            if (target != null && File.Exists(target)) File.Delete(target);
+            Forget(module);
+        }
+
+        private void Forget(Module module)
+        {
+            lock (docs) docs.Remove(module.FileName);
+            lock (gate) surveyed.Remove(module.FileName);   // its questions (survey keys) may differ now
+        }
+
         /// <summary>
         /// Gives each empty answer the survey's suggestion (marked Suggested). Suggestions not yet
         /// reviewed are replaced by the new survey's. Returns how many changed.
@@ -204,7 +317,8 @@ namespace StyleGuide
         public int Prefill(Module module, AnswerSet answers)
         {
             int changed = 0;
-            foreach (Question q in module.Questions)
+            if (answers.Locked) return 0;   // the team locked the module: the survey no longer changes it
+            foreach (Question q in QuestionsOf(module))
             {
                 if (!q.Prefill) continue;
                 Finding f = FindingFor(q);

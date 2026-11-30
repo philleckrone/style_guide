@@ -1,0 +1,87 @@
+﻿==============================================================================
+ Instalar Style Guide - Registro de cambios
+ Generado el 30 de noviembre de 2026
+==============================================================================
+
+Lo que cambió en Install_Style_Guides.exe y en el complemento Style Guide que
+instala, de lo más reciente a lo más antiguo. Se omiten las versiones sin
+cambios anotados.
+
+INSTALADOR (Install_Style_Guides.exe)
+-------------------------------------
+1.0  (30 de noviembre de 2026)
+  * Primera versión: instala Style Guide por sí solo (ya no está en
+    Install_Phils_tools.exe).
+
+
+COMPLEMENTO (entre corchetes, la versión que trae el instalador)
+----------------------------------------------------------------
+
+Style Guide (Guía de estilo)  [1.20]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  1.20  (30 de noviembre de 2026)
+    * La guía del usuario explica cómo instalar Style Guide con
+      Install_Style_Guides.exe.
+  1.19  (30 de noviembre de 2026)
+    * Import from Word: si el equipo agregó su propia columna de respuestas
+      después de la amarilla, pregunta cuál columna importar; reconoce un
+      título sin el estilo Título 1; las filas redactadas de otra manera en
+      otra versión se emparejan por palabras parecidas y se listan para
+      revisarlas.
+    * La ventana muestra qué versión del módulo de Biblica usa el proyecto;
+      "Module version..." carga un formulario más nuevo de Biblica solo para
+      este proyecto, conservando las respuestas de las preguntas que
+      coinciden, o vuelve a la versión incluida.
+  1.18  (25 de noviembre de 2026)
+    * Import from Word: ahora también se importa la respuesta de la pregunta
+      que se ve (la 1.17 conservaba el texto anterior de esa pregunta).
+  1.17  (25 de noviembre de 2026)
+    * "Import from Word...": trae las respuestas de un módulo que el equipo ya
+      llenó (de esta versión o de una anterior); pregunta antes de reemplazar
+      respuestas revisadas.
+    * "Edit topic...": cambiar la redacción de un tema para el proyecto; va al
+      documento exportado.
+    * "Lock module": deja las respuestas de un módulo en solo lectura hasta
+      desbloquearlo.
+    * Botón "User guide" (o F1): muestra la guía dentro de la herramienta.
+  1.16  (fecha no registrada)
+    * Botón "Libros: n de m...": elegir qué libros se examinan (por ejemplo
+      solo el NT).
+  1.15  (fecha no registrada)
+    * Los términos clave griegos se emparejan bien con sus traducciones.
+  1.14  (fecha no registrada)
+    * Los nombres dados solo por género se muestran con su nombre en la NIV,
+      p. ej. "Absalom (M)".
+  1.13  (fecha no registrada)
+    * Tres módulos en borrador: Cartas-Proclamaciones, Marcado y diagramación,
+      Consideraciones de traducción (con las traducciones de Términos bíblicos
+      del proyecto).
+  1.12  (fecha no registrada)
+    * El estudio de cada módulo se hace solo cuando se muestra el módulo; la
+      letra de la ventana es más grande.
+  1.11  (fecha no registrada)
+    * Nuevo módulo: Sintaxis, gramática, ortografía.
+  1.10  (fecha no registrada)
+    * Nuevo módulo: Citas.
+  1.9  (3 de noviembre de 2026)
+    * Nuevo módulo: Poesía.
+  1.8  (2 de noviembre de 2026)
+    * Nuevo módulo: Números, pesos, medidas, tiempo.
+  1.7  (2 de noviembre de 2026)
+    * Nuevo módulo: Listas.
+  1.6  (2 de noviembre de 2026)
+    * La línea de estado pasó a la barra superior.
+  1.5  (2 de noviembre de 2026)
+    * Nuevo módulo: División de palabras (de hyphenatedWords.txt).
+  1.4  (2 de noviembre de 2026)
+    * Nuevo módulo: Encabezados.
+  1.3  (2 de noviembre de 2026)
+    * Las respuestas sugeridas tienen una oración por línea.
+  1.2  (2 de noviembre de 2026)
+    * Nuevo módulo: Notas al pie.
+  1.1  (2 de noviembre de 2026)
+    * El cuadro de respuesta "Nuestro proyecto" pasó encima de los hallazgos.
+  1.0  (2 de noviembre de 2026)
+    * Primera versión: llena el módulo de Puntuación de la guía de estilo de
+      Biblica a partir del texto del proyecto, y lo exporta como archivo de
+      Word.

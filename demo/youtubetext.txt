@@ -1,4 +1,4 @@
-﻿Biblica's style guides are a series of English guides that Biblica uses to help translation teams set out the standards for their project: punctuation, footnotes, headings, hyphenation, lists, numbers, poetry, quotations, syntax, and more. Each module is a Word document with a table of questions, NIV's practice, and a yellow cell for the team's own answer. Style Guide is a Paratext tool that reads your project and fills in those answers for you: it surveys the text, suggests an answer for each question, and shows the places it found. The team reviews or edits each answer, and then exports the module to Word with the yellow cells filled in. The answers are saved in the project's local folder only.
+﻿Biblica's style guides are a series of English guides that Biblica uses to help translation teams set out the standards for their project: punctuation, footnotes, headings, hyphenation, lists, numbers, poetry, quotations, syntax, and more. Each module is a Word document with a table of questions, NIV's practice, and a yellow cell for the team's own answer. Style Guide is a Paratext tool that reads your project and fills in those answers for you: it surveys the text, suggests an answer for each question, and shows the places it found. The team reviews or edits each answer, and then exports the module to Word with the yellow cells filled in. A module the team already filled in Word can be imported, topics can be reworded for the project, and a finished module can be locked. The answers are saved in the project's local folder only.
 
 Download Install_Phils_tools.exe from the Paratext Plugins folder, and tick Style Guide in it:
 https://short.do/HgUb7T
@@ -11,10 +11,16 @@ https://short.do/HgUb7T
 1:46 How do I give our own answer?
 2:06 How do I get the filled-in module?
 2:24 What does the exported document look like?
-2:38 Which modules can I fill in?
-2:59 What does the Quotations module find?
-3:22 Can I survey only some books?
-3:37 How do I install the tool?
+2:38 Can I bring in a module we already filled in?
+3:01 What does the import do?
+3:18 Can we change the wording of a topic?
+3:35 Where does the new wording appear?
+3:47 How do we keep agreed answers from being changed?
+4:11 Where can I read how the tool works?
+4:18 Which modules can I fill in?
+4:39 What does the Quotations module find?
+5:02 Can I survey only some books?
+5:17 How do I install the tool?
 
 Created with Claude AI.
 Narration: AI-generated voice (Microsoft Azure AI Speech, voice "Jenny").

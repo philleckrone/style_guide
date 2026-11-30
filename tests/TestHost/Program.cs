@@ -12,7 +12,9 @@ namespace StyleGuideTests
     /// Test host for the Style Guide plugin's Paratext-free code.
     ///   questions                       the module's questions and their ids (checks the map)
     ///   survey FOLDER [KEY]             runs the survey on a folder project and prints the findings
-    ///   export FOLDER OUT.docx [ANSWERS.xml]   fills the module with the suggestions (or the answers file)
+    ///   export FOLDER OUT.docx [ANSWERS.xml]   fills the module with the suggestions (or the answers file, with its topics)
+    ///   import DOC.docx [ANSWERS.xml] [overwrite]  matches a filled-in document to the module and
+    ///                                   prints what it would import; with ANSWERS.xml, applies it there
     ///   form FOLDER                     opens the window on a folder project
     /// </summary>
     internal static class Program
@@ -23,16 +25,33 @@ namespace StyleGuideTests
             Console.OutputEncoding = new UTF8Encoding(false);
             if (args.Length == 0)
             {
-                Console.Error.WriteLine("usage: questions | survey FOLDER [KEY] | export FOLDER OUT.docx [ANSWERS.xml] | form FOLDER");
+                Console.Error.WriteLine("usage: questions [FOLDER] | survey FOLDER [KEY] | export FOLDER OUT.docx [ANSWERS.xml] | import DOC.docx [ANSWERS.xml] [overwrite] [--column N] [--project FOLDER] | update FOLDER DOC.docx [--dry] | revert FOLDER | form FOLDER");
                 return 2;
             }
             try
             {
                 switch (args[0])
                 {
-                    case "questions": return Questions();
+                    case "questions": return Questions(args.Length > 1 ? args[1] : null);
                     case "survey": return Survey(args[1], args.Length > 2 ? args[2] : null);
                     case "export": return Export(args[1], args[2], args.Length > 3 ? args[3] : null);
+                    case "import":
+                    {
+                        // import DOC [ANSWERS] [overwrite] [--column N] (N = offset from the yellow column; default: the last column with answers)
+                        var rest = args.Skip(2).ToList();
+                        int column = -1;
+                        int ci = rest.IndexOf("--column");
+                        if (ci >= 0) { column = int.Parse(rest[ci + 1]); rest.RemoveRange(ci, 2); }
+                        string project = null;
+                        int pi = rest.IndexOf("--project");
+                        if (pi >= 0) { project = rest[pi + 1]; rest.RemoveRange(pi, 2); }
+                        return Import(args[1], rest.Count > 0 && rest[0] != "overwrite" ? rest[0] : null, rest.Contains("overwrite"), column, project);
+                    }
+                    case "update": return Update(args[1], args[2], args.Contains("--dry"));
+                    case "revert":
+                        new StyleGuideSession(new FolderBookSource(args[1])).UseBuiltIn(CurrentModule());
+                        Console.WriteLine("built-in version");
+                        return 0;
                     case "form": return Form(args[1]);
                 }
             }
@@ -45,13 +64,20 @@ namespace StyleGuideTests
             return 2;
         }
 
-        private static int Questions()
+        /// <summary>The module's document: the project folder's own version when it has one, else the built-in one.</summary>
+        private static ModuleDoc DocFor(Module m, string folder)
+        {
+            return folder == null ? m.Doc : new StyleGuideSession(new FolderBookSource(folder)).DocOf(m);
+        }
+
+        private static int Questions(string folder)
         {
             Module m = CurrentModule();
-            Console.WriteLine(m.Doc.Title + " | " + m.Doc.Version + " | " + m.Questions.Count + " questions");
+            ModuleDoc doc = DocFor(m, folder);
+            Console.WriteLine(doc.Title + " | " + doc.Version + " | " + doc.Questions.Count + " questions");
             int errors = 0;
             var ids = new HashSet<string>();
-            foreach (Question q in m.Questions)
+            foreach (Question q in doc.Questions)
             {
                 string topic = q.Topic.Replace("\n", " / ").Trim();
                 if (topic.Length > 60) topic = topic.Substring(0, 60);
@@ -119,24 +145,100 @@ namespace StyleGuideTests
         {
             Module m = CurrentModule();
             AnswerSet answers;
+            StyleGuideSession session;
             if (answersPath != null)
             {
                 answers = AnswerSet.Load(answersPath);
+                session = new StyleGuideSession(new FolderBookSource(folder));
             }
             else
             {
-                StyleGuideSession session = Surveyed(folder);
+                session = Surveyed(folder);
                 answers = new AnswerSet();
                 session.Prefill(m, answers);
             }
+            ModuleDoc doc = session.DocOf(m);
             var map = new Dictionary<Question, string>();
-            foreach (Question q in m.Questions)
+            foreach (Question q in doc.Questions)
             {
                 Answer a = answers.Get(q.Id);
                 if (a != null && a.Text.Length > 0) map[q] = a.Text;
             }
-            using (Stream template = m.OpenTemplate()) m.Doc.Export(template, map, outPath);
-            Console.WriteLine("exported {0} answers to {1}", map.Count, outPath);
+            var topics = new Dictionary<Question, string>();
+            foreach (Question q in doc.Questions)
+            {
+                string t = answers.TopicFor(q.Id);
+                if (t != null) topics[q] = t;
+            }
+            using (Stream template = session.OpenTemplate(m)) doc.Export(template, map, topics, outPath);
+            Console.WriteLine("exported {0} answers and {1} topics to {2}", map.Count, topics.Count, outPath);
+            return 0;
+        }
+
+        private static int Import(string docPath, string answersPath, bool overwrite, int column, string project)
+        {
+            Module m = CurrentModule();
+            ModuleDoc mdoc = DocFor(m, project);
+            FilledDoc doc;
+            using (var file = new FileStream(docPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) doc = ModuleDoc.ReadFilled(file);
+            string title;
+            Module of = Importer.ModuleOf(doc, out title);
+            Console.WriteLine("document: {0} | {1} | module {2}", title, doc.Version, of != null ? of.FileName : "?");
+            foreach (AnswerColumn col in doc.Columns) Console.WriteLine("column {0} | {1} | {2} answers", col.Offset, col.Headers, col.Count);
+            if (column < 0) column = doc.Columns[doc.Columns.Count - 1].Offset;
+            ImportResult result = Importer.Match(mdoc, doc, column);
+            foreach (ImportMatch x in result.Matches)
+            {
+                Console.WriteLine("match {0,-20} {1}/{2} <- {3}/{4}{7}  {5}{6}", x.Question.Id, x.Question.TableIndex, x.Question.RowIndex,
+                    x.Row.TableIndex, x.Row.RowIndex, First(x.Answer.Replace("\n", " / "), 60), x.Topic != null ? "  [topic: " + First(x.Topic.Replace("\n", " / "), 40) + "]" : "", x.Similar ? " similar" : "");
+            }
+            foreach (DocRow row in result.Unmatched)
+                Console.WriteLine("unmatched {0}/{1}  {2}", row.TableIndex, row.RowIndex, First(ModuleDoc.ComposeTopic(row.TopicCells, row.Niv, true).Replace("\n", " / "), 60));
+            Console.WriteLine("matched {0}, answers {1}, topics {2}, unmatched {3}", result.Matches.Count,
+                result.Matches.Count(x => x.Answer.Length > 0), result.Matches.Count(x => x.Topic != null), result.Unmatched.Count);
+            if (answersPath == null) return 0;
+            AnswerSet answers = AnswerSet.Load(answersPath);
+            if (answers.Locked)
+            {
+                Console.WriteLine("LOCKED: nothing imported");
+                return 3;
+            }
+            Console.WriteLine("conflicts {0}", Importer.Conflicts(result, answers));
+            ImportCounts c = Importer.Apply(result, answers, overwrite);
+            answers.Module = m.Name;
+            answers.DocVersion = mdoc.Version;
+            answers.Save(answersPath);
+            Console.WriteLine("added {0}, same {1}, replaced {2}, kept {3}, topics {4}", c.Added, c.Same, c.Replaced, c.Kept, c.Topics);
+            return 0;
+        }
+
+        /// <summary>update FOLDER DOC: makes DOC the project's version of the module (exit 4 = refused).</summary>
+        private static int Update(string folder, string docPath, bool dry)
+        {
+            Module m = CurrentModule();
+            var session = new StyleGuideSession(new FolderBookSource(folder));
+            UpdateReport r;
+            ModuleDoc doc;
+            try
+            {
+                doc = StyleGuideSession.ReadUpdate(m, docPath, out r);
+            }
+            catch (InvalidDataException ex)
+            {
+                Console.WriteLine("REFUSED: " + ex.Message);
+                return 4;
+            }
+            Console.WriteLine("version {0} (now {1}, compare {2})", doc.Version, session.DocOf(m).Version, ModuleDoc.CompareVersions(doc.Version, session.DocOf(m).Version));
+            Console.WriteLine("kept {0}, reworded {1}, new {2}, gone {3}, filled-in {4}", r.Kept.Count, r.Reworded.Count, r.New.Count, r.Gone.Count, r.FilledIn);
+            foreach (Question q in r.Reworded) Console.WriteLine("reworded {0} {1}/{2}", q.Id, q.TableIndex, q.RowIndex);
+            foreach (Question q in r.New) Console.WriteLine("new {0}", q.Id);
+            foreach (Question q in r.Gone) Console.WriteLine("gone {0}", q.Id);
+            if (r.LooksFilledIn)
+            {
+                Console.WriteLine("REFUSED: filled in");
+                return 4;
+            }
+            if (!dry) session.UseUpdate(m, docPath);
             return 0;
         }
 

@@ -2,8 +2,10 @@
 .SYNOPSIS
   UI Automation smoke test of the Style Guide window, run through the test host on a copy of a
   project folder. It waits for the survey and takes a screenshot. It selects the "question" row
-  and types an answer, ticks Reviewed and saves. Then it checks the answers file and closes
-  the window.
+  and types an answer, ticks Reviewed and saves. Then it checks the answers file. Since 1.17 it
+  also rewords the topic and restores it, imports a Word document (the conflict question
+  answered No), opens the user guide, locks the module (read-only, Rescan leaves the file
+  alone), and after reopening the window checks the lock is kept and unlocks it.
 
   The mouse is never moved and nothing is typed: tree selection goes through UI Automation,
   button presses and text are posted as window messages to the test window only.
@@ -36,6 +38,28 @@ public static class SgWin {
     public static void TreeSelect(IntPtr tree, IntPtr item) { SendMessage(tree, 0x110B, (IntPtr)9, item); }
     public static void PressButton(IntPtr h) { PostMessage(h, 0xF5, IntPtr.Zero, IntPtr.Zero); }
     public static void SetText(IntPtr h, string text) { SendMessage(h, 0x000C, IntPtr.Zero, text); }
+    /// <summary>WM_COMMAND with a button id (IDOK 1, IDCANCEL 2, IDYES 6, IDNO 7) to a dialog.</summary>
+    public static void Command(IntPtr h, int id) { PostMessage(h, 0x0111, (IntPtr)id, IntPtr.Zero); }
+    public static void CloseWindow(IntPtr h) { PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero); }
+    [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int index);
+    /// <summary>ES_READONLY in the edit control's style (WinForms boxes have no UIA value pattern).</summary>
+    public static bool IsReadOnly(IntPtr h) { return (GetWindowLong(h, -16) & 0x0800) != 0; }
+    [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr h, int id);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int n);
+    /// <summary>A message box's text: its static control 0xFFFF (UI Automation does not show it).</summary>
+    public static string MessageText(IntPtr box) {
+        IntPtr st = GetDlgItem(box, 0xFFFF);
+        var sb = new System.Text.StringBuilder(4096);
+        if (st != IntPtr.Zero) GetWindowText(st, sb, sb.Capacity);
+        return sb.ToString();
+    }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, System.Text.StringBuilder l);
+    /// <summary>An edit box's text (WM_GETTEXT; CRLF made LF).</summary>
+    public static string GetText(IntPtr h) {
+        var sb = new System.Text.StringBuilder(65536);
+        SendMessage(h, 0x000D, (IntPtr)sb.Capacity, sb);
+        return sb.ToString().Replace("\r\n", "\n");
+    }
     [DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr h);
     [DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr h);
     /// <summary>CB_SETCURSEL, then CBN_SELCHANGE to the parent, as a user's choice would send.</summary>
@@ -53,6 +77,21 @@ $copy = Join-Path $Out 'project'
 if (Test-Path $copy) { Remove-Item -Recurse -Force $copy }
 New-Item -ItemType Directory -Force $copy | Out-Null
 Get-ChildItem -LiteralPath $Project -File | Where-Object { $_.Extension -notin '.bak', '.html' } | Copy-Item -Destination $copy
+
+# A filled-in Punctuation module to import: one answer that will differ from the one the test
+# types (sent-question), and one new (sent-general).
+$importXml = Join-Path $Out 'import_answers.xml'
+$importDoc = Join-Path $Out 'import.docx'
+@'
+<?xml version="1.0" encoding="utf-8"?>
+<Answers module="Punctuation" docVersion="">
+  <Answer id="sent-question" state="reviewed">Imported question answer (UI test).</Answer>
+  <Answer id="sent-general" state="reviewed">Imported general answer (UI test).</Answer>
+</Answers>
+'@ | Set-Content -LiteralPath $importXml -Encoding UTF8
+if (Test-Path $importDoc) { Remove-Item -Force $importDoc }
+& $ExePath export $copy $importDoc $importXml | Out-Null
+if (-not (Test-Path $importDoc)) { throw 'could not make the document to import' }
 
 $psi = New-Object Diagnostics.ProcessStartInfo $ExePath
 $psi.Arguments = "form `"$copy`""
@@ -73,8 +112,9 @@ for ($i = 0; $i -lt 100 -and -not $win; $i++) {
 }
 if (-not $win) { throw 'window did not appear' }
 
-function Shot($name) {
-    $h = [IntPtr]$win.Current.NativeWindowHandle
+function Shot($name, $element = $null) {
+    if (-not $element) { $element = $win }
+    $h = [IntPtr]$element.Current.NativeWindowHandle
     $r = New-Object SgWin+Rect
     [SgWin]::GetWindowRect($h, [ref]$r) | Out-Null
     $bmp = New-Object Drawing.Bitmap ($r.R - $r.L), ($r.B - $r.T)
@@ -92,10 +132,47 @@ function Status {
         ForEach-Object { $_.Current.Name } | Where-Object { $_ -match 'books read' } | Select-Object -First 1
 }
 
-function Press($name) {
-    $el = $win.FindFirst($Scope::Descendants, (New-Object Windows.Automation.PropertyCondition ($AE::NameProperty, $name)))
+function Control($name, $in = $null) {
+    if (-not $in) { $in = $win }
+    $el = $in.FindFirst($Scope::Descendants, (New-Object Windows.Automation.PropertyCondition ($AE::NameProperty, $name)))
     if (-not $el -or -not $el.Current.NativeWindowHandle) { throw "control '$name' not found" }
-    [SgWin]::PressButton([IntPtr]$el.Current.NativeWindowHandle)
+    $el
+}
+
+function Press($name, $in = $null) {
+    [SgWin]::PressButton([IntPtr](Control $name $in).Current.NativeWindowHandle)
+}
+
+# A window of the test process with that title: top-level, or listed under the main window.
+function WaitWindow($name, [int]$seconds = 10) {
+    $cond = New-Object Windows.Automation.PropertyCondition ($AE::NameProperty, $name)
+    for ($i = 0; $i -lt $seconds * 5; $i++) {
+        $w = @($root.FindAll($Scope::Children, $byProcess)) | Where-Object { $_.Current.Name -eq $name } | Select-Object -First 1
+        if (-not $w) { $w = $win.FindFirst($Scope::Children, $cond) }
+        if ($w) { return $w }
+        Start-Sleep -Milliseconds 200
+    }
+    throw "window '$name' did not appear"
+}
+
+function WaitGone($element) {
+    for ($i = 0; $i -lt 50; $i++) {
+        try { if (-not $element.Current.NativeWindowHandle) { return } } catch { return }
+        $h = [IntPtr]$element.Current.NativeWindowHandle
+        $r = New-Object SgWin+Rect
+        if (-not [SgWin]::GetWindowRect($h, [ref]$r)) { return }
+        Start-Sleep -Milliseconds 200
+    }
+    throw 'window did not close'
+}
+
+# A message box's text (its static controls).
+function BoxText($box) {
+    ([SgWin]::MessageText([IntPtr]$box.Current.NativeWindowHandle)) -replace '\s+', ' '
+}
+
+function AnswersXml {
+    [xml](Get-Content (Join-Path $copy 'local\StyleGuide\Punctuation.xml') -Encoding UTF8)
 }
 
 Start-Sleep -Milliseconds 1500
@@ -138,6 +215,197 @@ if (-not $a -or $a.'#text' -ne $answer -or $a.state -ne 'reviewed') { throw "sav
 "SAVED $($a.OuterXml)"
 $suggested = @($x.Answers.Answer | Where-Object { $_.state -eq 'suggested' }).Count
 "SUGGESTED $suggested"
+
+# --- Edit topic: reword the question row's topic, then restore Biblica's wording.
+$wording = 'Questions in our project (UI test wording)'
+Press 'Edit topic...'
+$dlg = WaitWindow 'Topic wording for this project'
+$boxes = @($dlg.FindAll($Scope::Descendants, [Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.ClassName -match '\.EDIT\.' })
+$editable = $boxes | Where-Object { -not [SgWin]::IsReadOnly([IntPtr]$_.Current.NativeWindowHandle) } | Select-Object -First 1
+if ($boxes.Count -ne 2 -or -not $editable) { throw "topic dialog: expected 2 boxes, one editable ($($boxes.Count))" }
+[SgWin]::SetText([IntPtr]$editable.Current.NativeWindowHandle, $wording)
+Shot 'topic_dialog.png' $dlg
+Press 'OK' $dlg
+WaitGone $dlg
+Start-Sleep -Milliseconds 500
+Shot 'topic_edited.png'
+$t = (AnswersXml).Answers.Topic | Where-Object { $_.id -eq 'sent-question' }
+if (-not $t -or $t.'#text' -ne $wording) { throw "topic not saved: $($t.OuterXml)" }
+"TOPIC $($t.OuterXml)"
+Press 'Edit topic...'
+$dlg = WaitWindow 'Topic wording for this project'
+Press "Restore Biblica's wording" $dlg
+Press 'OK' $dlg
+WaitGone $dlg
+Start-Sleep -Milliseconds 500
+$t = (AnswersXml).Answers.Topic | Where-Object { $_.id -eq 'sent-question' }
+if ($t) { throw "topic not restored: $($t.OuterXml)" }
+'TOPIC RESTORED'
+
+# --- Import from Word: the document's sent-question differs from the reviewed answer typed
+# above (keep ours: No); its sent-general replaces the survey's suggestion without asking.
+Press 'Import from Word...'
+$open = WaitWindow 'Open'
+$nameBox = $open.FindFirst($Scope::Descendants, (New-Object Windows.Automation.PropertyCondition ($AE::AutomationIdProperty, '1148')))
+if (-not $nameBox) { throw 'file name box not found' }
+$nameEdit = $nameBox.FindFirst($Scope::Descendants, (New-Object Windows.Automation.PropertyCondition ($AE::ControlTypeProperty, $CT::Edit)))
+if (-not $nameEdit) { $nameEdit = $nameBox }
+[SgWin]::SetText([IntPtr]$nameEdit.Current.NativeWindowHandle, $importDoc)
+$openButton = $open.FindFirst($Scope::Children, (New-Object Windows.Automation.PropertyCondition ($AE::AutomationIdProperty, '1')))
+[SgWin]::PressButton([IntPtr]$openButton.Current.NativeWindowHandle)
+$box = WaitWindow 'Style Guide'
+$text = BoxText $box
+if ($text -notmatch '1 answers in the document differ') { throw "expected the overwrite question, got: $text" }
+"IMPORT QUESTION $text"
+Shot 'import_question.png' $box
+[SgWin]::Command([IntPtr]$box.Current.NativeWindowHandle, 7)   # No: keep ours
+WaitGone $box
+$box = WaitWindow 'Style Guide'
+$text = BoxText $box
+if ($text -notmatch 'Imported from import\.docx') { throw "expected the import summary, got: $text" }
+"IMPORT SUMMARY $text"
+Shot 'import_summary.png' $box
+[SgWin]::Command([IntPtr]$box.Current.NativeWindowHandle, 2)
+WaitGone $box
+$x = AnswersXml
+$a = $x.Answers.Answer | Where-Object { $_.id -eq 'sent-question' }
+$g = $x.Answers.Answer | Where-Object { $_.id -eq 'sent-general' }
+if ($a.'#text' -ne $answer) { throw "our answer was not kept: $($a.OuterXml)" }
+if ($g.'#text' -ne 'Imported general answer (UI test).' -or $g.state -ne 'reviewed') { throw "sent-general not imported: $($g.OuterXml)" }
+"IMPORTED $($g.OuterXml)"
+
+# --- The same import again, now replacing ours (Yes). sent-question is the question on screen:
+# its imported answer must reach the file and the answer box (1.17 saved the box's old text
+# over it).
+Press 'Import from Word...'
+$open = WaitWindow 'Open'
+$nameBox = $open.FindFirst($Scope::Descendants, (New-Object Windows.Automation.PropertyCondition ($AE::AutomationIdProperty, '1148')))
+$nameEdit = $nameBox.FindFirst($Scope::Descendants, (New-Object Windows.Automation.PropertyCondition ($AE::ControlTypeProperty, $CT::Edit)))
+if (-not $nameEdit) { $nameEdit = $nameBox }
+[SgWin]::SetText([IntPtr]$nameEdit.Current.NativeWindowHandle, $importDoc)
+$openButton = $open.FindFirst($Scope::Children, (New-Object Windows.Automation.PropertyCondition ($AE::AutomationIdProperty, '1')))
+[SgWin]::PressButton([IntPtr]$openButton.Current.NativeWindowHandle)
+$box = WaitWindow 'Style Guide'
+if ((BoxText $box) -notmatch '1 answers in the document differ') { throw "expected the overwrite question, got: $(BoxText $box)" }
+[SgWin]::Command([IntPtr]$box.Current.NativeWindowHandle, 6)   # Yes: replace ours
+WaitGone $box
+$box = WaitWindow 'Style Guide'
+[SgWin]::Command([IntPtr]$box.Current.NativeWindowHandle, 2)
+WaitGone $box
+$imported = 'Imported question answer (UI test).'
+$a = (AnswersXml).Answers.Answer | Where-Object { $_.id -eq 'sent-question' }
+if ($a.'#text' -ne $imported -or $a.state -ne 'reviewed') { throw "shown question not imported: $($a.OuterXml)" }
+$shown = [SgWin]::GetText([IntPtr]$edits[0].Current.NativeWindowHandle)
+if ($shown -ne $imported) { throw "answer box shows '$shown', not the imported answer" }
+"IMPORTED SHOWN $($a.OuterXml)"
+
+# --- 1.19: the module's version line, and a newer (made-up 2.4) Punctuation for this project.
+function LabelLike($pattern) {
+    $win.FindAll($Scope::Descendants, [Windows.Automation.Condition]::TrueCondition) |
+        ForEach-Object { $_.Current.Name } | Where-Object { $_ -match $pattern } | Select-Object -First 1
+}
+function OpenFile($path) {
+    $open = WaitWindow 'Open'
+    $nameBox = $open.FindFirst($Scope::Descendants, (New-Object Windows.Automation.PropertyCondition ($AE::AutomationIdProperty, '1148')))
+    $nameEdit = $nameBox.FindFirst($Scope::Descendants, (New-Object Windows.Automation.PropertyCondition ($AE::ControlTypeProperty, $CT::Edit)))
+    if (-not $nameEdit) { $nameEdit = $nameBox }
+    [SgWin]::SetText([IntPtr]$nameEdit.Current.NativeWindowHandle, $path)
+    $openButton = $open.FindFirst($Scope::Children, (New-Object Windows.Automation.PropertyCondition ($AE::AutomationIdProperty, '1')))
+    [SgWin]::PressButton([IntPtr]$openButton.Current.NativeWindowHandle)
+}
+function WaitSurvey {
+    $s = $null
+    for ($i = 0; $i -lt 300 -and -not $s; $i++) { Start-Sleep -Milliseconds 200; $s = Status }
+    if (-not $s) { throw 'the survey did not finish' }
+    $s
+}
+$line = LabelLike "^Biblica's Punctuation module, version "
+if ($line -notmatch '2\.3, Rev 17-Dec-25 \(built into the tool\)') { throw "version line: $line" }
+"VERSION $line"
+$p24 = Join-Path $Out 'Punctuation 2.4.docx'
+& python (Join-Path $PSScriptRoot 'make_update_fixture.py') $p24 | Out-Null
+Press 'Module version...'
+$vd = WaitWindow 'Module version'
+Shot 'module_version.png' $vd
+Press 'Use a newer document...' $vd
+OpenFile $p24
+$box = WaitWindow 'Style Guide'
+$text = BoxText $box
+if ($text -notmatch 'Use version 2\.4.*50 questions keep their answers.*1 questions are new.*1 questions are no longer') { throw "update summary: $text" }
+"UPDATE QUESTION $text"
+Shot 'update_question.png' $box
+[SgWin]::Command([IntPtr]$box.Current.NativeWindowHandle, 6)   # Yes
+WaitGone $box
+[void](WaitSurvey)
+$line = LabelLike "^Biblica's Punctuation module, version "
+if ($line -notmatch '2\.4, Rev 2-Nov-26 \(newer version loaded for this project\)') { throw "version line after the update: $line" }
+if (-not (Test-Path (Join-Path $copy 'local\StyleGuide\modules\Punctuation.docx'))) { throw 'the newer form was not kept in the project' }
+"UPDATED $line"
+Shot 'updated.png'
+Press 'Module version...'
+$vd = WaitWindow 'Module version'
+Press 'Go back to the built-in version 2.3, Rev 17-Dec-25' $vd
+$box = WaitWindow 'Style Guide'
+if ((BoxText $box) -notmatch 'Go back to the built-in version') { throw "revert question: $(BoxText $box)" }
+[SgWin]::Command([IntPtr]$box.Current.NativeWindowHandle, 6)   # Yes
+WaitGone $box
+[void](WaitSurvey)
+$line = LabelLike "^Biblica's Punctuation module, version "
+if ($line -notmatch '2\.3, Rev 17-Dec-25 \(built into the tool\)' -or (Test-Path (Join-Path $copy 'local\StyleGuide\modules\Punctuation.docx'))) { throw "after going back: $line" }
+"REVERTED $line"
+
+# --- 1.19: the Kangean module (version 2.0, its own answer column after the yellow one).
+Press 'Import from Word...'
+OpenFile (Join-Path $PSScriptRoot 'fixtures\Kangean Punctuation Module.docx')
+$cd = WaitWindow 'Which answers?'
+Shot 'import_column.png' $cd
+Press 'OK' $cd
+WaitGone $cd
+$box = WaitWindow 'Style Guide'
+if ((BoxText $box) -match 'differ from the answers already here') {
+    [SgWin]::Command([IntPtr]$box.Current.NativeWindowHandle, 7)   # No: keep ours
+    WaitGone $box
+    $box = WaitWindow 'Style Guide'
+}
+$text = BoxText $box
+if ($text -notmatch 'Imported from Kangean' -or $text -notmatch 'version 2\.0, Rev 8-Jul-22; the tool uses version 2\.3' -or $text -notmatch '8 rows were matched by similar wording') { throw "Kangean summary: $text" }
+"KANGEAN $text"
+Shot 'import_kangean.png' $box
+[SgWin]::Command([IntPtr]$box.Current.NativeWindowHandle, 2)
+WaitGone $box
+$k = (AnswersXml).Answers.Answer | Where-Object { $_.id -eq 'semicolon' }
+if ($k.'#text' -notmatch '^Sometimes, we will use semicolon') { throw "Kangean answer not imported: $($k.OuterXml)" }
+
+# --- User guide: its own window, owned by the Style Guide window.
+Press 'User guide'
+$guide = WaitWindow 'Style Guide - User guide'
+Start-Sleep -Milliseconds 800
+Shot 'user_guide.png' $guide
+[SgWin]::CloseWindow([IntPtr]$guide.Current.NativeWindowHandle)
+WaitGone $guide
+'USER GUIDE shown'
+
+# --- Lock: the module becomes read-only and Rescan leaves its answers alone.
+Press 'Lock module'
+Start-Sleep -Milliseconds 800
+$x = AnswersXml
+if ($x.Answers.locked -ne 'yes') { throw "not locked: $($x.Answers.OuterXml.Substring(0, 120))" }
+$edit = @($win.FindAll($Scope::Descendants, [Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.ClassName -match '\.EDIT\.' })[0]
+if (-not [SgWin]::IsReadOnly([IntPtr]$edit.Current.NativeWindowHandle)) { throw 'answer box is not read-only' }
+foreach ($b in 'Edit topic...', 'Import from Word...') { if ((Control $b).Current.IsEnabled) { throw "$b is still enabled" } }
+[void](Control 'Unlock module...')
+Shot 'locked.png'
+"LOCKED on $($x.Answers.lockedOn)"
+$lockedBytes = [IO.File]::ReadAllBytes((Join-Path $copy 'local\StyleGuide\Punctuation.xml'))
+Press 'Rescan'
+for ($i = 0; $i -lt 50 -and (Status); $i++) { Start-Sleep -Milliseconds 200 }
+$after = $null
+for ($i = 0; $i -lt 300 -and -not $after; $i++) { Start-Sleep -Milliseconds 200; $after = Status }
+if (-not $after) { throw 'the rescan did not finish' }
+Start-Sleep -Milliseconds 500
+$nowBytes = [IO.File]::ReadAllBytes((Join-Path $copy 'local\StyleGuide\Punctuation.xml'))
+if ([Convert]::ToBase64String($nowBytes) -ne [Convert]::ToBase64String($lockedBytes)) { throw 'Rescan changed the locked answers' }
+'RESCAN left the locked file unchanged'
 
 # Footnotes module: the answers of its own file, then the doubtful-verses row (second row of the
 # third section, "Types of footnotes").
@@ -361,6 +629,23 @@ $again = $null
 for ($i = 0; $i -lt 300 -and -not ($again -match '^27 of \d+ books read'); $i++) { Start-Sleep -Milliseconds 200; $again = Status }
 if (-not ($again -match '^27 of \d+ books read')) { throw "the choice was not kept: $again" }
 "REOPENED $again"
+
+# The lock is kept; unlocking asks first.
+[void](Control 'Unlock module...')
+$combo = @($win.FindAll($Scope::Descendants, [Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.ClassName -match '\.COMBOBOX\.' }) | Select-Object -First 1
+$shown = $combo.Current.Name
+try { $shown = $combo.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value } catch { }
+if ($shown -notmatch '\(locked\)') { throw "module box does not say locked: $shown" }
+"STILL LOCKED $shown"
+Press 'Unlock module...'
+$box = WaitWindow 'Style Guide'
+"UNLOCK QUESTION $(BoxText $box)"
+[SgWin]::Command([IntPtr]$box.Current.NativeWindowHandle, 6)   # Yes
+WaitGone $box
+Start-Sleep -Milliseconds 800
+if ((AnswersXml).Answers.locked) { throw 'still locked after Unlock' }
+[void](Control 'Lock module')
+'UNLOCKED' 
 Press 'Close'
 if (-not $proc.WaitForExit(10000)) { $proc.Kill(); throw 'window did not close' }
 'OK'
